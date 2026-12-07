@@ -5,7 +5,7 @@ Releases are the approval boundary; PyPI receives the already-approved wheel
 and source archive unchanged through Trusted Publishing. There is no
 long-lived PyPI token.
 
-The current published pre-release is **`0.1.0rc15`**, available on PyPI.
+The current published pre-release is **`0.1.0rc16`**, available on PyPI.
 Existing PyPI versions are immutable and must not be rebuilt or re-uploaded.
 Runtime pins
 remain `prodocux==0.3.0rc7`, `pdx-artifact-engine==0.3.0a8`, and
@@ -13,6 +13,14 @@ remain `prodocux==0.3.0rc7`, `pdx-artifact-engine==0.3.0a8`, and
 pins leave rc/a.
 
 ## Release notes (0.1.0rc16)
+
+Version `0.1.0rc16` is published from tag `v0.1.0rc16` at commit
+`9f984461f5f1c030447738a29b7b17efbf3e7590`. GitHub and PyPI serve the same verified files.
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| free_studio_flow-0.1.0rc16-py3-none-any.whl | 769559 | `128f3237669005c479f01dc28a18636c1d98a5e0a802c57815f91c0ba1d6a9aa` |
+| free_studio_flow-0.1.0rc16.tar.gz | 991926 | `0c2556d131a7e4044bb00df403c8a943a0714dae7d0974a778bb5859dfa4579e` |
 
 - Preserve status and fetch for in-flight remote requests across worker
   generations. New submissions still attest the installed worker and wheel.

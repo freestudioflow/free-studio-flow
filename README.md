@@ -6,14 +6,14 @@ generation and review, and assembles and verifies the finished video.
 ## Try a video locally
 
 Use Python 3.11+ and put `ffmpeg` and `ffprobe` on your PATH. From a source
-checkout, use `pip install .` to try the RC16 candidate. The commands below install the latest verified PyPI release. The local
+checkout, you can use `pip install .` in place of the PyPI package. The local
 synthetic demo needs no account, API key, or GPU.
 
 **Windows (PowerShell)**
 
 ```powershell
 python -m venv .venv
-.venv/Scripts/python -m pip install "free-studio-flow==0.1.0rc15"
+.venv/Scripts/python -m pip install "free-studio-flow==0.1.0rc16"
 .venv/Scripts/python -m fsf.cli --version
 .venv/Scripts/python -m fsf.cli demo --out demo-output
 ```
@@ -22,12 +22,12 @@ python -m venv .venv
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install "free-studio-flow==0.1.0rc15"
+.venv/bin/python -m pip install "free-studio-flow==0.1.0rc16"
 .venv/bin/python -m fsf.cli --version
 .venv/bin/python -m fsf.cli demo --out demo-output
 ```
 
-Expect `--version` to print `fsf 0.1.0rc15` for the PyPI install or `fsf 0.1.0rc16` from this source checkout. Open
+Expect `--version` to print `fsf 0.1.0rc16`. Open
 `demo-output/assembled_timeline.mp4` in your video player. An agent should give
 the user the full path so they can play it. Expect a four-second, silent clip
 with moving test patterns.
@@ -105,12 +105,12 @@ artifact digests, and accepted limits, see [release notes](docs/RELEASE.md#relea
 <!-- pypi-release-status:start -->
 Source version in this branch: **`0.1.0rc16`**.
 
-Latest verified PyPI release: **[`0.1.0rc15`](https://pypi.org/project/free-studio-flow/0.1.0rc15/)**,
-published from tag **[`v0.1.0rc15`](https://github.com/freestudioflow/free-studio-flow/releases/tag/v0.1.0rc15)**
-at commit `431aeaa30dd87c2d615719b260297c44b7c6d130`.
+Latest verified PyPI release: **[`0.1.0rc16`](https://pypi.org/project/free-studio-flow/0.1.0rc16/)**,
+published from tag **[`v0.1.0rc16`](https://github.com/freestudioflow/free-studio-flow/releases/tag/v0.1.0rc16)**
+at commit `9f984461f5f1c030447738a29b7b17efbf3e7590`.
 
 ```powershell
-python -m pip install "free-studio-flow==0.1.0rc15"
+python -m pip install "free-studio-flow==0.1.0rc16"
 ```
 <!-- pypi-release-status:end -->
 
@@ -172,6 +172,6 @@ Full operational sequence: [`AGENTS.md`](AGENTS.md).
 - Local synthetic demo, DOCX planning, `execute` resume, `status --json`, `verify --job`, Handoff workorders, and review gating are tested on Windows and Linux with local `ffmpeg`/`ffprobe`.
 - `fsf run` defaults to `mock.studio.video` (`.mock.bin`) and `fsf flow run --shape` runs shape-only contract stubs (`.shape.bin`); do not run media `verify` on stub outputs.
 - Remote recipes (`fsf remote`), GPU slots, API profiles (`fsf api`), and Blender/imported controls enforce declared limits (including the 64 MiB native archive limit) and keep human quality/listening/motion checks separate (`not_reviewed`). Successful transport or digest checks do not establish real model inference or visual consistency.
-- Historical release additions (`rc3` through `rc15`) and qualification status live in [`docs/RELEASE.md`](docs/RELEASE.md).
+- Historical release additions (`rc3` through `rc16`) and qualification status live in [`docs/RELEASE.md`](docs/RELEASE.md).
 
 License: Apache-2.0. See [LICENSE](LICENSE).
