@@ -80,3 +80,66 @@ print(json.dumps({'status':value['status'],'new':value['new_segments']}))
     child=subprocess.run([sys.executable,'-c',code,str(bundle),str(file),str(out)],capture_output=True,text=True,timeout=90)
     assert child.returncode==0,child.stderr
     assert json.loads(child.stdout)=={'status':'completed','new':2}
+
+def test_failed_window_repairs_before_dependents_can_read_it(tmp_path):
+    from fsf.production.control import verify_control
+    from fsf.production.generation_feedback import GenerationTool, ParameterRange
+    from fsf.production.window_quality import WindowQuality
+    incoming = import_control(movie(tmp_path/'input.mp4', count=37), output_root=tmp_path,
+                              control_asset_id='A')
+    bundle = tmp_path/incoming['bundle']
+    plan = compile_segments(verify_control(bundle), capability(17, overlap=1,
+                            continuation='previous_frame'), shot_id='A', policy_digest='a'*64)
+    out = tmp_path/'run'
+    out.mkdir()
+    first, second, third = [segment['segment_id'] for segment in plan['segments']]
+    calls = []
+    repaired = (111, 222, 123)
+
+    def generate(frames, initialized, segment, deadline):
+        sid = segment['segment_id']
+        calls.append(sid)
+        if sid == third:
+            assert initialized[0].getpixel((0, 0)) == repaired
+        return frames
+
+    def verify(frames, segment):
+        if segment['segment_id'] == second and frames[-1].getpixel((0, 0)) != repaired:
+            return [{'code': 'GRIP_MISMATCH', 'frame': len(frames) - 1, 'identity': 'clipboard'}]
+        return []
+
+    def repair(frames, segment, scope, settings, deadline):
+        assert segment['segment_id'] == second
+        assert (scope.identity, scope.start, scope.stop) == ('clipboard', len(frames) - 1, len(frames))
+        assert settings['parameters']['guide_strength'] == .8
+        assert settings['prompts']['action'] == 'Keep the grip until the receiver holds the clipboard.'
+        frames[-1].putpixel((0, 0), repaired)
+        return [frames[-1]]
+
+    def planner(request, previews, deadline):
+        assert request['allowed_tools'] == ['replace_prop']
+        assert request['evidence'][0]['identity'] == 'clipboard'
+        assert len(previews) == 2
+        if not request['previous_proposals']:
+            return {'tool': 'replace_prop', 'changes': {'parameters': {'guide_strength': 5}}}
+        assert request['previous_proposals'][-1]['decision'] == 'proposal_rejected'
+        assert request['previous_proposals'][-1]['remaining_defect_count'] == 1
+        return {'tool': 'replace_prop', 'changes': {
+            'parameters': {'guide_strength': .8},
+            'prompts': {'action': 'Keep the grip until the receiver holds the clipboard.'},
+        }}
+
+    with pytest.raises(ProductionError, match='PRODUCTION_WINDOW_REJECTED'):
+        run_sequence(bundle, plan, output_root=out, generator=generate, verifier=verify)
+    assert calls == [first, second]
+    tool = GenerationTool(repair, lambda *_: {'parameters': {'guide_strength': .3}},
+                          {'guide_strength': ParameterRange(0, 1)}, ('action',))
+    quality = WindowQuality({'prop': verify}, {}, planner=planner,
+                            tools={('prop', 'GRIP_MISMATCH'): {'replace_prop': tool}})
+    fresh = tmp_path/'fresh'
+    fresh.mkdir()
+    completed = run_sequence(bundle, plan, output_root=fresh, generator=generate,
+                             quality=quality, retry_repairs=True)
+    assert completed['status'] == 'completed'
+    assert calls == [first, second, first, second, third]
+    assert len(list(fresh.glob('*/' + second + '/repairs.json'))) == 1

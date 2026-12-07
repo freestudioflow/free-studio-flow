@@ -17,7 +17,9 @@ from datetime import datetime,timezone
 started=time.monotonic();root=Path(WORK_ROOT) if 'WORK_ROOT' in globals() else Path(tempfile.mkdtemp(prefix='fsf-native-'))
 root.mkdir(parents=True,exist_ok=True)
 phase='input_verification'
-print(json.dumps({'native_python':platform.python_version()}))
+print(json.dumps({'native_python':platform.python_version(),
+                  'execution_deadline_seconds':DEADLINE,
+                  'deadline_origin':'bootstrap_start'}),flush=True)
 def status(state):
     path=root/'native-status.json';tmp=root/'native-status.tmp'
     tmp.write_text(json.dumps({'status':state,'request_digest':globals().get('REQUEST_DIGEST',request.get('request_digest') if 'request' in globals() else globals().get('request_digest'))}))
@@ -104,13 +106,16 @@ try:
                     child_env[name]=os.environ[name]
         command_started=datetime.now(timezone.utc).isoformat();clock=time.monotonic()
         value=safety_module.run_safe_subprocess(args,cwd=root,env=child_env,inherit_env=False,timeout_seconds=remaining,output_limit_bytes=16*1024*1024)
+        codes=[]
         if value.timed_out or value.returncode:
             clean=safety_module.sanitize_process_text(value.stderr+'\n'+value.stdout,env=child_env)
             codes=sorted(set(re.findall(r'\b[A-Z][A-Z0-9]{1,31}(?:_[A-Z0-9]{1,32}){1,6}\b',clean)))[:32]
-            print(json.dumps({'native_phase':phase,'returncode':value.returncode,
-                              'timed_out':value.timed_out,'error_codes':codes,
-                              'started_at':command_started,'finished_at':datetime.now(timezone.utc).isoformat(),
-                              'elapsed_seconds':time.monotonic()-clock}))
+        print(json.dumps({'native_phase':phase,'returncode':value.returncode,
+                          'timed_out':value.timed_out,'error_codes':codes,
+                          'started_at':command_started,'finished_at':datetime.now(timezone.utc).isoformat(),
+                          'elapsed_seconds':time.monotonic()-clock}),flush=True)
+        if value.timed_out:raise TimeoutError()
+        if value.returncode:
             raise RuntimeError('REMOTE_NATIVE_BOOTSTRAP_FAILED')
     phase='worker_environment';venv=root/'venv';run([sys.executable,'-m','venv','--without-pip',str(venv)])
     python=venv/'bin/python'
@@ -125,5 +130,7 @@ except BaseException as exc:
     code='REMOTE_INSTALL_OUTPUT_LIMIT' if str(exc)=='PROCESS_OUTPUT_LIMIT' else 'REMOTE_NATIVE_BOOTSTRAP_FAILED'
     if isinstance(exc,ValueError) and str(exc) in {'REMOTE_CREDENTIAL_MISSING','REMOTE_CREDENTIAL_NOT_AUTHORIZED','REMOTE_HOST_SECRET_ACCESS_FAILED','REMOTE_LIMITS_MISMATCH','STREAM_DISK_LIMIT','REMOTE_KAGGLE_MOUNT_MISSING'}:
         code=str(exc)
-    print(json.dumps({'native_worker':'failed','code':code,'phase':phase}))
-    raise RuntimeError('REMOTE_NATIVE_BOOTSTRAP_FAILED') from None
+    if isinstance(exc,TimeoutError):code='REMOTE_NATIVE_BOOTSTRAP_DEADLINE'
+    print(json.dumps({'native_worker':'failed','code':code,'phase':phase,
+                      'elapsed_seconds':time.monotonic()-started}),flush=True)
+    raise RuntimeError(code if isinstance(exc,TimeoutError) else 'REMOTE_NATIVE_BOOTSTRAP_FAILED') from None

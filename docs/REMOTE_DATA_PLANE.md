@@ -1,8 +1,10 @@
 # Versioned remote jobs and global Blender segments
 
-These commands describe this source checkout. Build the parent and worker from
-the same source; do not substitute a published wheel that lacks this protocol.
-The existing v1 transport remains compatible, including its Kaggle CPU policy.
+These commands describe this source checkout. Prepare new requests with a
+wheel matching the current parent. Status and fetch of a submitted v2
+request use its sealed worker identity, so a parent update can coexist with
+in-flight jobs. The existing v1 transport remains compatible, including its
+Kaggle CPU policy.
 
 ## Configure the host
 
@@ -495,3 +497,41 @@ and reused; an earlier prefix cannot overwrite conflicting later progress.
 These are integrity records, not signatures or semantic-quality approvals.
 Transporting the directory is separate from rendering and does not authorize a
 new model call.
+
+## Runtime network and voice evidence
+
+Local v2 dispatch can pass operator-authorized runtime proxy settings to a v4
+recipe subprocess. Authorize individual names in the profile's
+`policy.credential_env_names` and set their values on the host:
+`FSF_REMOTE_WORKER_HTTP_PROXY`, `FSF_REMOTE_WORKER_HTTPS_PROXY`,
+`FSF_REMOTE_WORKER_NO_PROXY`, and `FSF_REMOTE_WORKER_CA_BUNDLE`.
+For a CA file, also authorize `worker-ca-sha256:<digest>` in
+`policy.network_sources`. The worker uses a temporary copy of the pinned
+file. Setup, capability probes, and verification run in separate environments.
+The existing installation proxy settings use their own policy.
+
+GPU voice uses `fsf_gpu_voice_receipt_v1` with a GPU-authorized v4 request and
+a pinned verifier entry that explicitly accepts that receipt version. The
+receipt binds the runtime device report and declared PCM and companion files.
+The existing CPU voice route continues to accept `fsf_voice_receipt_v1`.
+`fsf remote revalidate-r15 RECEIPT` inspects the historical 16-field format
+separately. Its result describes the available artifact and verifier checks
+without modifying the receipt or starting generation.
+# Dispatch and worker clocks
+
+Remote v2 profiles can set `policy.dispatch_deadline_seconds` to bound the
+time from intent creation through provider preparation and admission.
+`policy.deadline_seconds` remains the worker execution budget. For native
+Kaggle it starts when bootstrap begins, including input verification and
+installation. An omitted dispatch deadline keeps the original behavior.
+Native bootstrap logs each phase and reports
+`REMOTE_NATIVE_BOOTSTRAP_DEADLINE` when that execution clock expires.
+
+`preflight-v2 --timing-anchor PATH` accepts an operator observation with
+`shape_sha256`, `observed_seconds`, and `runtime`. Copy the shape digest
+from an authorized preflight for the measured workload. A matching
+observation is displayed as unverified and grants no execution authority.
+Without a matching observation, timing is marked unanchored.
+
+Native Kaggle dataset readiness is polled with bounded backoff before
+submission. A readiness retry reuses the same dataset identity.

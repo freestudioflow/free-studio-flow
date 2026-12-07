@@ -74,6 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"fsf {__version__}",
     )
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
+    subparsers.add_parser("director", help="Compile semantic direction and verify a local Blender preflight")
     subparsers.add_parser("production", help="Long control sources and durable production preparation")
     subparsers.add_parser("edit", help="Versioned edits and post-production from verified sources")
     subparsers.add_parser("remote", help="Approved parent/worker dispatch and lifecycle operations")
@@ -1217,6 +1218,15 @@ def handle_execute(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments and arguments[0] == "director":
+        from fsf.cli.director import main as director_main
+        return director_main(arguments[1:])
+    if arguments and arguments[0] == "direct":
+        from fsf.production.director import main as director_main
+        return director_main(arguments[1:])
+    if arguments and arguments[0] == "showcase":
+        from fsf.cli.showcase import main as showcase_main
+        return showcase_main(arguments[1:])
     if arguments and arguments[0] == "reference":
         from fsf.cli.reference import main as reference_main
         return reference_main(arguments[1:])

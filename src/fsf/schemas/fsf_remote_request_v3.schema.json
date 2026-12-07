@@ -977,11 +977,9 @@
                           }
                         },
                         "precision": {
-                          "enum": [
-                            "float16",
-                            "bfloat16",
-                            "float32"
-                          ]
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
                         }
                       },
                       "required": [
@@ -1144,6 +1142,11 @@
           "maximum": 65536
         },
         "deadline_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "dispatch_deadline_seconds": {
           "type": "integer",
           "minimum": 1,
           "maximum": 86400

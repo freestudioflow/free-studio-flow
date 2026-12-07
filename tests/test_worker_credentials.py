@@ -1,6 +1,7 @@
 """Install/worker credential separation across all three launch paths."""
 import ast
 import copy
+import json
 from datetime import datetime,timezone
 from importlib import resources
 from pathlib import Path
@@ -61,7 +62,7 @@ def bootstrap_function(name,tmp_path,source,authorized):
         calls.append(kwargs['env'])
         return SimpleNamespace(returncode=0,timed_out=False,stdout='',stderr='')
     module=SimpleNamespace(run_safe_subprocess=process)
-    ns={'time':time,'datetime':datetime,'timezone':timezone,'os':SimpleNamespace(environ=source),
+    ns={'time':time,'json':json,'phase':'worker_execution','datetime':datetime,'timezone':timezone,'os':SimpleNamespace(environ=source),
         'started':time.monotonic(),'DEADLINE':30,'deadline':time.monotonic()+30,'env':{},'root':tmp_path,
         'request':{'recipe':{'environment':{'credential_env_names':['HF_TOKEN']}},'policy':{'credential_env_names':authorized}},
         'module':module,'safety_module':module,'secret_client':None,'config_path':'operator-store.json'}

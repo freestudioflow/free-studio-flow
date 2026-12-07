@@ -23,15 +23,18 @@ def summary(ledger):
 
 
 def submit(request,*,profile,store,state_root,store_config,adapter=None):
-    request=check_authorization(request,profile,store)
+    request=check_authorization(request,profile,store,new_submission=False)
     root=_root(state_root);key=request['request_digest'];directory=root/key
     adapter=adapter or V2Adapter(profile,store_config=store_config)
     with edit_lock(root/'.v2-submit'):
         if directory.exists():
             ledger=_read(directory/'ledger.json')
             if ledger['profile_digest']!=digest(profile):raise RemoteError('REMOTE_NOT_AUTHORIZED')
+            if ledger['request_digest']!=key or read_json(directory/'request.json')!=request:
+                raise RemoteError('REMOTE_INTEGRITY')
             if ledger['status']!='prepared':return summary(ledger)
-        else:
+        request=check_authorization(request,profile,store)
+        if not directory.exists():
             # A changed attempt cannot bypass an unresolved submission for the
             # same parent step / segment.
             for path in root.glob('*/ledger.json'):
@@ -57,11 +60,14 @@ def submit(request,*,profile,store,state_root,store_config,adapter=None):
             ledger={'request_digest':key,'profile_digest':digest(profile),'status':'prepared','provider_status':'unknown',
                     'submitted_count':0,'result_digest':None,'created_at':time.time(),'remote':{},'locator':None}
             _save(directory/'ledger.json',ledger)
-        if time.time()>ledger['created_at']+request['policy']['deadline_seconds']:raise RemoteError('REMOTE_GROUP_BUDGET_EXCEEDED')
+        policy=request['policy']
+        expires_at=ledger['created_at']+policy.get('dispatch_deadline_seconds',policy['deadline_seconds'])
+        if time.time()>expires_at:raise RemoteError('REMOTE_REQUEST_EXPIRED')
         locator=store.put(directory/'request.json',artifact_id='dispatch_request',
             key=request['store_binding']['input_prefix']+key+'/request.json',role='data',media_type='application/json',state_root=directory)
         ledger['locator']=locator;_save(directory/'ledger.json',ledger)
         adapter.prepare(request,locator,directory)
+        if time.time()>expires_at:raise RemoteError('REMOTE_REQUEST_EXPIRED')
         from fsf.remote.budget import reserve
         reserve(profile,request,owner=root)
         ledger.update(status='submission_unknown',submitted_count=1)
@@ -93,11 +99,9 @@ def update(key,*,profile,store,state_root,store_config,action='status',adapter=N
     with edit_lock(root/'.v2-submit'):
         request=check_authorization(read_json(directory/'request.json'),profile,store,new_submission=False)
         ledger=_read(directory/'ledger.json')
-        if ledger['profile_digest']!=digest(profile) or ledger['request_digest']!=request['request_digest']:raise RemoteError('REMOTE_NOT_AUTHORIZED')
-        if (profile['transport']=='kaggle' and (profile['settings'].get('worker_notebook') or profile['settings'].get('native_notebook'))
-                and ledger['status'] in {'verified','recovered_verified'} and action in {'status','fetch'}):
-            # A later saved version in the operator slot cannot become evidence
-            # about an older accepted request. Revalidate its immutable result.
+        if ledger['profile_digest']!=digest(profile) or ledger['request_digest']!=key or key!=request['request_digest']:raise RemoteError('REMOTE_NOT_AUTHORIZED')
+        if ledger['status'] in {'verified','recovered_verified'} and action in {'status','fetch'}:
+            # Provider observations cannot revoke an accepted immutable result.
             if action=='fetch':
                 result=collect_result(request,store=store,directory=directory,recovery=ledger['status']=='recovered_verified')
                 if result['result_digest']!=ledger['result_digest']:raise RemoteError('REMOTE_RESULT_CONFLICT')

@@ -13,7 +13,7 @@ from fsf import __version__
 from fsf.core.asset_library import _root
 from fsf.core.edit_store import edit_lock, read_json
 from fsf.executors.subprocess_safety import run_safe_subprocess
-from fsf.remote.contracts import (RemoteError, digest, sha, seal, shape, write_json, safe_path, file_item, reject_credential_bytes)
+from fsf.remote.contracts import (RemoteError, directory_size_bytes, digest, sha, seal, shape, write_json, safe_path, file_item, reject_credential_bytes)
 from fsf.remote.bundle import unpack, pack, read_bundle, bundle_identity
 
 
@@ -116,7 +116,7 @@ def run_worker(bundle, *, output_root, approved_recipe, remaining_seconds=None):
                         from fsf.remote.environment import installation_error
                         raise RemoteError(installation_error(res.stderr))
                     raise RemoteError("REMOTE_COMMAND_FAILED")
-                size = sum(p.stat().st_size for p in directory.rglob("*") if p.is_file())
+                size = directory_size_bytes(directory)
                 if size > request["policy"]["disk_mb"]*1024*1024:
                     raise RemoteError("REMOTE_DISK_LIMIT")
                 return res

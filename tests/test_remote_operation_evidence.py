@@ -177,7 +177,7 @@ def test_native_bootstrap_only_forwards_explicit_worker_credentials(tmp_path,mon
         calls.append(kwargs['env'])
         return SimpleNamespace(returncode=0,timed_out=False,stderr='',stdout='')
     monkeypatch.setenv('HF_TOKEN','synthetic-host-secret')
-    namespace={'time':time,'os':os,'datetime':datetime,'timezone':timezone,'DEADLINE':10,'started':time.monotonic(),
+    namespace={'time':time,'os':os,'json':json,'phase':'worker_execution','datetime':datetime,'timezone':timezone,'DEADLINE':10,'started':time.monotonic(),
                'root':tmp_path,'env':{},'request':{'recipe':{'environment':{'credential_env_names':['HF_TOKEN']}},
                 'policy':{'credential_env_names':['HF_TOKEN']}},'safety_module':SimpleNamespace(run_safe_subprocess=process)}
     exec(compile(ast.Module(body=[function],type_ignores=[]),'bootstrap-function','exec'),namespace)

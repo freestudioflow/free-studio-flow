@@ -201,7 +201,10 @@ def test_oversize_native_input_uses_private_dataset(native,monkeypatch):
         config_values={'username':'synthetic-owner'}
         def authenticate(self):pass
         def dataset_status(self,dataset,format=None):
-            if 'ref' not in published:raise RuntimeError('absent')
+            if 'ref' not in published:
+                error=RuntimeError('absent')
+                error.status=404
+                raise error
             return 'ready'
         def dataset_create_new(self,folder,public=False,quiet=True,convert_to_csv=True,dir_mode='skip',ignore_patterns=None):
             assert public is False and convert_to_csv is False
@@ -219,7 +222,33 @@ def test_oversize_native_input_uses_private_dataset(native,monkeypatch):
     assert call(value)['data_plane']=='kaggle_native_v1'
     text=(directory/'worker.ipynb').read_text(encoding='utf-8')
     assert base64.b64encode(bundle.read_bytes()).decode()[:80] not in text
-    assert '/kaggle/input/'+slug in text and 'import base64' in text and 'synthetic-owner' not in text
+    assert '**/'+slug+'/payload.bin' in text and 'REMOTE_KAGGLE_MOUNT_NOT_FOUND' in text and 'REMOTE_KAGGLE_MOUNT_NOT_UNIQUE' in text and 'import base64' in text and 'synthetic-owner' not in text
     meta=json.loads((directory/'kernel-metadata.json').read_text(encoding='utf-8'))
     assert meta['dataset_sources']==['synthetic-owner/'+slug] and meta['is_private'] is True
     assert published['folder']
+
+
+def test_external_notebook_mounts_nested_private_dataset(tmp_path):
+    import hashlib
+    from fsf.remote.kaggle_native import external_notebook
+
+    slug = 'sealed-synthetic-request'
+    payload = b'fixture payload'
+    mount = tmp_path/'input'
+    nested = mount/'datasets'/'owner'/slug
+    nested.mkdir(parents=True)
+    (nested/'payload.bin').write_bytes(payload)
+    staged = tmp_path/'staged.zip'
+    request = {'policy': {'gpu': False, 'deadline_seconds': 30}}
+    notebook = external_notebook(request, hashlib.sha256(payload).hexdigest(), slug)
+    body = ''.join(notebook['cells'][0]['source']).split('exec(compile',1)[0]
+    body = body.replace('"/kaggle/input"', repr(str(mount))).replace(
+        "'/tmp/fsf-native-input.zip'", repr(str(staged)))
+    exec(body, {})
+    assert staged.read_bytes() == payload
+    duplicate = mount/slug
+    duplicate.mkdir()
+    (duplicate/'payload.bin').write_bytes(payload)
+    with pytest.raises(SystemExit) as failure:
+        exec(body, {})
+    assert failure.value.code == 2

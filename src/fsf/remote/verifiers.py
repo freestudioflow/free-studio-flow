@@ -51,6 +51,13 @@ def verify(outputs, request, visible, *, registry=None):
     spec = request['recipe']['execution_requirements']['model']
     entry = registry_entry(spec['verifier_id'], spec['verifier_digest'], registry=registry)
     value = read_json(safe_path(outputs, spec['receipt_path']))
+    if value.get('schema_version') == 'fsf_gpu_voice_receipt_v1':
+        from fsf.remote.voice_receipt import verify_gpu_voice
+        if value['schema_version'] not in entry['receipt_versions']:
+            raise RemoteError('REMOTE_VERIFIER_UNTRUSTED')
+        verify_gpu_voice(outputs, request, value, visible)
+        _run_verifier(entry, outputs, request, value)
+        return value
     if value.get('schema_version') == 'fsf_voice_receipt_v1':
         from fsf.remote.voice_receipt import verify_voice
         verify_voice(outputs, request, value)
@@ -118,12 +125,17 @@ def revalidate(outputs, request, visible, *, original_result, destination, regis
             or seal(original_result,'result_digest')!=original_result):
         raise RemoteError('REMOTE_ARTIFACT_IDENTITY')
     receipt = verify(outputs, request, visible, registry=registry)
+    if receipt.get('schema_version') == 'fsf_gpu_voice_receipt_v1':
+        from fsf.remote.voice_receipt import gpu_artifacts
+        artifact_digests = {item['path']: item['sha256'] for item in gpu_artifacts(receipt)}
+    else:
+        artifact_digests = receipt['outputs']
     from fsf.remote.diagnostics import now
     value = seal({'schema_version': 'rc11_revalidation_v1', 'original_result_digest': original_result['result_digest'],
                   'request_digest': request['request_digest'], 'receipt_digest': receipt['receipt_digest'],
                   'verifier_digest': request['recipe']['execution_requirements']['model']['verifier_digest'],
                   'policy_digest': request['recipe']['execution_requirements']['model']['verifier_digest'],
-                  'artifact_digests': receipt['outputs'], 'new_generation_dispatches': 0,
+                  'artifact_digests': artifact_digests, 'new_generation_dispatches': 0,
                   'validated_at':now(),
                   'verification_level': 'observed'}, 'revalidation_digest')
     if Path(destination).exists():

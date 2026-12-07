@@ -38,6 +38,10 @@ def main(argv=None):
     capability = commands.add_parser('secret-capabilities', help='Inspect credential delivery capability locally')
     capability.add_argument('profile')
     revalidation=commands.add_parser('revalidate',help='Reverify existing bytes with a host-authorized verifier; no generation')
+    historic=commands.add_parser('revalidate-r15', help='Inspect a historical voice receipt without generation')
+    historic.add_argument('receipt')
+    for field in ('wav','zip','zip-sha256','original-request','verifier-id','verifier-digest'):
+        historic.add_argument('--'+field, action=_Once)
     for name in ('request','outputs','original-result','visible','out'):
         revalidation.add_argument('--'+name,required=True,action=_Once)
     compare=commands.add_parser("recipe-diff",help="List changed recipe paths and digests; never approve automatically")
@@ -85,6 +89,7 @@ def main(argv=None):
     preflight2.add_argument('request')
     for name in ('profile','store'):preflight2.add_argument('--'+name,required=True,action=_Once)
     preflight2.add_argument('--probe',action='store_true')
+    preflight2.add_argument('--timing-anchor',action=_Once)
     dispatch2=commands.add_parser('dispatch-v2',help='Submit one v2 intent once; no inline data bundle')
     dispatch2.add_argument('request')
     dispatch2.add_argument('--wait',action='store_true')
@@ -96,6 +101,7 @@ def main(argv=None):
         if name=='fetch-v2':child.add_argument('--recover',action='store_true',help='Explicitly accept fully verified recovery from terminal failed/cancelled provider')
     worker2=commands.add_parser('worker-v2',help='Run a sealed v2 request using this host object-store binding')
     worker2.add_argument('request')
+    worker2.add_argument('--local-runtime-network', action='store_true', help='Enable authorized local recipe runtime network settings')
     for name in ('store','out','recipe-digest'):worker2.add_argument('--'+name,required=True,action=_Once)
     segment_plan=commands.add_parser('segments-plan',help='Create global half-open Blender segment intervals')
     segment_plan.add_argument('template')
@@ -173,7 +179,8 @@ def main(argv=None):
         elif args.operation=='preflight-v2':
             from fsf.remote.preflight_v2 import preflight
             from fsf.remote.artifacts import ArtifactStore
-            result=preflight(read_json(args.request),profile=read_json(args.profile),store=ArtifactStore(read_json(args.store)),store_config=args.store,probe=args.probe)
+            result=preflight(read_json(args.request),profile=read_json(args.profile),store=ArtifactStore(read_json(args.store)),store_config=args.store,probe=args.probe,
+                             timing_anchor=read_json(args.timing_anchor) if args.timing_anchor else None)
             print(json.dumps({'ok':result['status']=='passed','result':result}));return {'passed':0,'failed':2,'unverified':3}[result['status']]
         elif args.operation=='kaggle-secrets-template':
             from fsf.remote.v2_transports import secret_setup_notebook
@@ -197,7 +204,8 @@ def main(argv=None):
                 result={'request_digest':request['request_digest'],'prepared':True,'submitted':False}
             elif args.operation=='worker-v2':
                 from fsf.remote.v2 import run_worker as run2
-                value=run2(read_json(args.request),store=store,output_root=args.out,approved_recipe=args.recipe_digest)
+                value=run2(read_json(args.request),store=store,output_root=args.out,approved_recipe=args.recipe_digest,
+                           local_runtime_network=args.local_runtime_network)
                 result={k:value[k] for k in ('request_digest','status','result_digest')}
                 if value['status']!='completed':raise RemoteError(value['error_code'] or 'REMOTE_WORKER_FAILED')
             else:
@@ -230,6 +238,11 @@ def main(argv=None):
         elif args.operation=='operation-reports':
             from fsf.remote.diagnostics import inspect
             result={'reports':inspect(Path(args.directory)),'new_submissions':0}
+        elif args.operation=='revalidate-r15':
+            from fsf.remote.historical_voice import revalidate_r15
+            result=revalidate_r15(args.receipt,wav_path=args.wav,zip_path=args.zip,zip_sha256=args.zip_sha256,
+                                  original_request=args.original_request,verifier_id=args.verifier_id,
+                                  verifier_digest=args.verifier_digest)
         elif args.operation=='revalidate':
             from fsf.remote.v2 import validate_request
             from fsf.remote.verifiers import revalidate

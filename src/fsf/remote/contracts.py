@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 import time
 
@@ -16,6 +17,39 @@ from fsf.core.asset_library import _path_parts, _no_links
 from fsf.core.edit_store import read_json, decode_json
 from fsf.core.filesystem import native_path
 from fsf.runtime.blender import sha
+
+
+def directory_size_bytes(directory):
+    """Sum regular files inside a job once, without following cache links."""
+    def entry(path):
+        try:
+            return path.lstat()
+        except FileNotFoundError:
+            return None
+
+    def ordinary(info):
+        return info is not None and not getattr(info,"st_file_attributes",0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+    def on_error(error):
+        if not isinstance(error,FileNotFoundError):
+            raise error
+
+    seen=set()
+    total=0
+    for folder,dirs,files in os.walk(directory,onerror=on_error,followlinks=False):
+        base=Path(folder)
+        dirs[:]=[name for name in dirs if ordinary(info:=entry(base/name)) and stat.S_ISDIR(info.st_mode)]
+        for name in files:
+            info=entry(base/name)
+            if not ordinary(info) or not stat.S_ISREG(info.st_mode):
+                continue
+            identity=(info.st_dev,info.st_ino)
+            if info.st_ino and identity in seen:
+                continue
+            if info.st_ino:
+                seen.add(identity)
+            total+=info.st_size
+    return total
 
 MAX_BUNDLE_BYTES = 64 * 1024 * 1024
 MAX_ENTRIES = 128
@@ -127,6 +161,8 @@ def validate_recipe(recipe):
     reject_inline_credentials(recipe)
     shape(recipe, "recipe")
     check_digest(recipe, "recipe_digest")
+    if any(name.startswith("FSF_REMOTE_WORKER_") for name in recipe["environment"]["credential_env_names"]):
+        raise RemoteError("REMOTE_CREDENTIAL_NOT_AUTHORIZED")
     ids, outputs = set(), set()
     for item in recipe["inputs"]:
         if item["artifact_id"] in ids:

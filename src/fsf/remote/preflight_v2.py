@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
-from fsf.remote.contracts import RemoteError
+from fsf.remote.contracts import RemoteError,digest
 from fsf.remote.v2 import check_authorization,wheel_identity
 
 
@@ -15,12 +15,32 @@ _CODES={'REMOTE_NOT_AUTHORIZED','REMOTE_GPU_NOT_AUTHORIZED','REMOTE_GPU_UNAVAILA
         'REMOTE_INTEGRITY','REMOTE_ARTIFACT_SCHEMA','REMOTE_WHEEL'}
 
 
-def preflight(request,*,profile,store,store_config,probe=False):
+def timing_shape(request):
+    """Fingerprint the actual recipe, worker and workload used by a timing observation."""
+    return digest({key:request[key] for key in
+                   ('recipe','worker_core_sha256','parameters','segment','inputs','expected_media_contract')})
+
+
+def runtime_timing(request, anchor):
+    observation={'basis':'unanchored','status':'unverified','shape_sha256':timing_shape(request)}
+    if not isinstance(anchor,dict):
+        return observation
+    seconds=anchor.get('observed_seconds')
+    if (anchor.get('shape_sha256')!=observation['shape_sha256'] or type(seconds) is not int
+            or seconds<=0 or not isinstance(anchor.get('runtime'),str) or not anchor['runtime'].strip()):
+        return observation
+    return {**observation,'basis':'matching_operator_observation',
+            'observed_seconds':seconds,'runtime':anchor['runtime']}
+
+
+def preflight(request,*,profile,store,store_config,probe=False,timing_anchor=None):
     checks=[]
     def add(phase,name,status,code):checks.append({'phase':phase,'check':name,'status':status,'code':code})
     phase,name='static','declarations'
+    timing={'basis':'unanchored','status':'unverified'}
     try:
         check_authorization(request,profile,store)
+        timing=runtime_timing(request,timing_anchor)
         add(phase,name,'passed','REMOTE_STATIC_VALID')
         if not probe:
             add('static','files','unverified','REMOTE_FILES_UNVERIFIED')
@@ -65,4 +85,5 @@ def preflight(request,*,profile,store,store_config,probe=False):
     static=[c for c in checks if c['phase']=='static']
     status='failed' if any(c['status']=='failed' for c in checks) else ('passed' if checks and all(c['status']=='passed' for c in checks) else 'unverified')
     return {'schema_version':'fsf_remote_preflight_v1','status':status,'static_ok':all(c['status']=='passed' for c in static),
-            'ready_for_dispatch':status=='passed','verified_execution':False,'checks':checks}
+            'ready_for_dispatch':status=='passed','verified_execution':False,'checks':checks,
+            'runtime_timing':timing}

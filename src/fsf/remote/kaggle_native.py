@@ -79,16 +79,16 @@ def external_notebook(request,bundle_sha,slug):
     """Mount an immutable private dataset instead of inlining the input archive."""
     bootstrap=resources.files('fsf.tools').joinpath('remote_bootstrap_native.py').read_bytes()
     code='import base64,hashlib,pathlib\n'
-    code+='src=pathlib.Path('+repr('/kaggle/input/'+slug+'/payload.bin')+')\n'
+    code+='candidates=[p for p in pathlib.Path("/kaggle/input").glob('+repr('**/'+slug+'/payload.bin')+') if p.is_file()]\n'
+    code+='if not candidates:\n print("REMOTE_KAGGLE_MOUNT_NOT_FOUND")\n raise SystemExit(2)\n'
+    code+='if len(candidates)!=1:\n print("REMOTE_KAGGLE_MOUNT_NOT_UNIQUE",len(candidates))\n raise SystemExit(2)\n'
+    code+='b=candidates[0]\n'
     if 'limits' in request:
-        code+='candidates=[p for p in pathlib.Path("/kaggle/input").glob('+repr('**/'+slug+'/payload.bin')+') if p.is_file()]\n'
-        code+='if len(candidates)!=1:\n print("REMOTE_KAGGLE_MOUNT_NOT_UNIQUE",len(candidates))\n raise SystemExit(2)\n'
-        code+='b=candidates[0]\n'
         scope={key:request[key] for key in ('limits','limits_digest','request_digest')}
         code+='scope='+repr(scope)+'\n'
         code+='scope.update(BUNDLE=str(b), BUNDLE_SHA='+repr(bundle_sha)+', DEADLINE='+str(request['policy']['deadline_seconds'])+')\n'
     else:
-        code+='data=src.read_bytes()\n'
+        code+='data=b.read_bytes()\n'
         code+='if hashlib.sha256(data).hexdigest()!='+repr(bundle_sha)+':\n raise SystemExit(2)\n'
         code+="b=pathlib.Path('/tmp/fsf-native-input.zip');b.write_bytes(data)\n"
         code+='scope={"BUNDLE":str(b),"BUNDLE_SHA":'+repr(bundle_sha)+',"DEADLINE":'+str(request['policy']['deadline_seconds'])+'}\n'
@@ -151,9 +151,34 @@ def verify_dataset_file(api,ref,bundle,limits):
 
 def publish_private_dataset(api,ref,bundle,directory,*,limits=None):
     bundle=Path(bundle)
-    try:existing=api.dataset_status(ref)
-    except Exception:existing=None
-    if existing is None:
+    deadline=time.monotonic()+180
+    delay=3
+
+    def wait():
+        nonlocal delay
+        remaining=deadline-time.monotonic()
+        if remaining<=0:raise RemoteError('REMOTE_KAGGLE_DATASET_READY')
+        time.sleep(min(delay,remaining))
+        delay=min(delay*2,15)
+
+    def dataset_status(*, allow_missing=False):
+        while True:
+            try:
+                return api.dataset_status(ref)
+            except Exception as exc:
+                status=getattr(exc,'status',None) or getattr(exc,'status_code',None)
+                if allow_missing and status==404:return None
+                if status not in {404,429,500,502,503,504} and not isinstance(exc,TimeoutError):
+                    raise
+                wait()
+
+    with _dataset_phase('REMOTE_KAGGLE_DATASET_READY'):
+        existing=dataset_status(allow_missing=True)
+    creation=Path(directory)/'external-dataset-created.json'
+    identity={'ref':ref,'sha256':sha(bundle)}
+    if creation.exists() and read_json(creation)!=identity:
+        raise RemoteError('REMOTE_KAGGLE_DATASET')
+    if existing is None and not creation.exists():
         folder=Path(directory)/'external-dataset'
         if folder.exists():shutil.rmtree(folder)
         folder.mkdir()
@@ -164,19 +189,19 @@ def publish_private_dataset(api,ref,bundle,directory,*,limits=None):
         with _dataset_phase('REMOTE_KAGGLE_DATASET_CREATE'):
             created=api.dataset_create_new(str(folder),public=False,quiet=True,convert_to_csv=False)
             if getattr(created,'error',None):raise RemoteError('REMOTE_KAGGLE_DATASET_CREATE')
-    elif limits is None:
+        write_json(creation,identity)
+    with _dataset_phase('REMOTE_KAGGLE_DATASET_READY'):
+        while True:
+            state=str(dataset_status()).lower()
+            if state=='ready':break
+            if state in {'error','failed'}:
+                raise RemoteError('REMOTE_KAGGLE_DATASET_READY')
+            wait()
+    if existing is not None and limits is None:
         listed=api.dataset_list_files(ref);rows=list(getattr(listed,'files',None) or [])
         if (len(rows)!=1 or getattr(rows[0],'name',None)!='payload.bin'
                 or int(getattr(rows[0],'size',-1))!=bundle.stat().st_size):
             raise RemoteError('REMOTE_KAGGLE_DATASET')
-    with _dataset_phase('REMOTE_KAGGLE_DATASET_READY'):
-        deadline=time.monotonic()+90
-        while True:
-            state=str(api.dataset_status(ref)).lower()
-            if state=='ready':break
-            if state in {'error','failed'} or time.monotonic()>=deadline:
-                raise RemoteError('REMOTE_KAGGLE_DATASET_READY')
-            time.sleep(3)
     meta_dir=Path(directory)/'external-metadata';meta_dir.mkdir(exist_ok=True)
     with _dataset_phase('REMOTE_KAGGLE_DATASET_VERIFY'):
         api.dataset_metadata(ref,str(meta_dir))

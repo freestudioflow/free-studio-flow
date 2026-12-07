@@ -11,9 +11,16 @@ import pytest
 from fsf.remote.contracts import RemoteError, digest, seal, sha, write_json
 from fsf.remote.destination import existing_slot_proof, new_slot_proof, require_secret_capability, resolve, secret_capabilities
 from fsf.remote.environment import install_environment, worker_credentials
-from fsf.remote.setup_paths import setup_argv
+from fsf.remote.setup_paths import resolve_argv_token, setup_argv
 from fsf.remote.verifiers import verify
 from test_remote_extensibility import case, extension, prepare, remote_wheel
+
+
+def test_setup_preserves_python_literals_and_expands_bound_paths():
+    assert resolve_argv_token('print(f"{n_fi} {n_fa}")', {}) == 'print(f"{n_fi} {n_fa}")'
+    assert resolve_argv_token('--input={input.clip}', {'input.clip': 'local.mp4'}) == '--input=local.mp4'
+    with pytest.raises(RemoteError, match='REMOTE_SETUP_PLACEHOLDER'):
+        resolve_argv_token('{input.missing}', {})
 
 
 @pytest.mark.parametrize('fault', [None, 'clock', 'sidecar', 'tamper', 'verifier', 'truncated', 'weights', 'dtype'])
@@ -146,13 +153,14 @@ def test_kaggle_slot_proofs_are_distinct_and_fail_closed():
                  'destination': {'intent': 'existing', 'model_sources': [], 'secret_aliases': []}})
 
 
-def test_worker_and_parent_collect_synthetic_voice_receipt(extension):
+@pytest.mark.parametrize('gpu', [False, True])
+def test_worker_and_parent_collect_synthetic_voice_receipt(extension, monkeypatch, gpu):
     import copy
     import hashlib
     from fsf.core.edit_store import read_json
     from fsf.remote.v2 import collect_result, run_worker
 
-    root, store, _, _, recipe, _, registry = extension
+    root, store, profile, _, recipe, _, registry = extension
     recipe = copy.deepcopy(recipe)
     model = recipe['execution_requirements']['model']
     model['lock']['runtime']['environment_digest'] = hashlib.sha256(b'fixture tool lock').hexdigest()
@@ -164,6 +172,17 @@ def test_worker_and_parent_collect_synthetic_voice_receipt(extension):
                         "print(json.dumps(dict(accepted=True,receipt_digest=r['receipt_digest'])))\n")
     entry['code_sha256'] = sha(verifier)
     entry['receipt_versions'] = ['fsf_voice_receipt_v1']
+    if gpu:
+        monkeypatch.setenv('FSF_REMOTE_GPU','1')
+        profile['policy']['gpu'] = True
+        profile['gpu_limits'].update(allowed=True,backends=['cuda'],max_devices=1,max_vram_mb=16000)
+        recipe['execution_requirements']['render'].update(
+            engine='MODEL', device='gpu', backend='cuda', device_count=1, min_vram_mb=1)
+        model['lock']['components'][0]['compute_dtype'] = {'status':'known','value':'fp32'}
+        model['lock_digest'] = digest(model['lock'])
+        entry['receipt_versions'] = ['fsf_gpu_voice_receipt_v1']
+        inventory = [{'uuid':'GPU-synthetic', 'name':'Synthetic GPU','memory_mb':16000,'index':0}]
+        monkeypatch.setattr('fsf.remote.v2.cuda_inventory', lambda **_: inventory)
     model['verifier_digest'] = digest(entry)
     write_json(registry, policy)
     outputs = [{'artifact_id': name, 'path': path, 'role': 'data', 'media_type': media}
@@ -173,8 +192,8 @@ def test_worker_and_parent_collect_synthetic_voice_receipt(extension):
                                          ('receipt', 'receipt.json', 'application/json')]]
     script = """import json,sys,wave
 from pathlib import Path
-from fsf.remote.contracts import seal,sha
-req,wav,config,tool,receipt=map(Path,sys.argv[1:])
+from fsf.remote.contracts import digest,seal,sha
+req,wav,config,tool,receipt,*reports=map(Path,sys.argv[1:])
 request=json.loads(req.read_text())
 model=request['recipe']['execution_requirements']['model']
 lock=model['lock']
@@ -189,18 +208,55 @@ value=dict(schema_version='fsf_voice_receipt_v1',request_digest=request['request
  capability_digest=lock['capability_digest'],dtype={'tool':lock['components'][0]['compute_dtype']},
  config_path=config.name,tool_lock_path=tool.name,sidecars=sidecars,outputs=dict(sidecars,**{wav.name:sha(wav)}),
  wav=dict(path=wav.name,sha256=sha(wav),size_bytes=wav.stat().st_size,sample_rate=16000,channels=1,sample_count=320))
+if reports:
+ report=reports[0]
+ device=dict(backend='cuda',selected=[digest({'uuid':'GPU-synthetic'})],model='Synthetic GPU',
+             count=1,runtime_version='fixture',driver_version='fixture')
+ evidence=dict(request_digest=request['request_digest'],attempt_id=request['parent']['attempt_id'],
+               worker_core_sha256=request['worker_core_sha256'],phase='inference',
+               device=device,peak_vram_bytes=None,missing_reason='synthetic fixture')
+ report.write_text(json.dumps(evidence))
+ def identity(p):
+  return dict(path=p.name,sha256=sha(p),size_bytes=p.stat().st_size)
+ value=dict(schema_version='fsf_gpu_voice_receipt_v1',request_digest=request['request_digest'],
+     attempt_id=evidence['attempt_id'],model_lock_digest=model['lock_digest'],
+     weights_sha256=lock['source']['content_sha256'],capability_digest=lock['capability_digest'],
+     verifier_digest=model['verifier_digest'],compute_dtype=value['dtype'],device=device,
+     runtime_evidence=dict(worker_core_sha256=evidence['worker_core_sha256'],report=identity(report),
+                           peak_vram_bytes=None,missing_reason=evidence['missing_reason']),
+     config=identity(config),tool_lock=identity(tool),sidecars=[],wav=dict(value['wav'],encoding='pcm'))
 receipt.write_text(json.dumps(seal(value,'receipt_digest')))
 """
+    if gpu:
+        outputs.append(dict(artifact_id='runtime_evidence',path='runtime.json',role='data',media_type='application/json'))
     recipe['steps'][0].update(outputs=outputs, args=['{python}', '-c', script, '{request}',
-        '{output.voice}', '{output.config}', '{output.tool_lock}', '{output.receipt}'])
+        '{output.voice}', '{output.config}', '{output.tool_lock}', '{output.receipt}',
+        *(['{output.runtime_evidence}'] if gpu else [])])
     request = prepare(extension, recipe)
     result = run_worker(request, store=store, output_root=root/'worker',
                         approved_recipe=request['recipe']['recipe_digest'])
     assert result['status'] == 'completed', result.get('error_code')
     assert collect_result(request, store=store, directory=root/'accepted') == result
+    if gpu:
+        output = root/'worker'/request['request_digest']/'outputs'
+        path = output/'receipt.json'
+        original = read_json(path)
+        for field, wrong in [('attempt_id', original['attempt_id'] + 1), ('verifier_digest','0'*64),
+                             ('device',{**original['device'], 'count':2}),
+                             ('compute_dtype', {'tool':{'status':'unknown'}}),
+                             ('wav',{**original['wav'],'sample_rate':24000}),
+                             ('config',{**original['config'],'path':original['tool_lock']['path']})]:
+            write_json(path, seal({**original,field:wrong},'receipt_digest'))
+            with pytest.raises(RemoteError):
+                verify(output, request, inventory)
+        write_json(path, original)
+        from fsf.remote.verifiers import revalidate
+        review = revalidate(output,request,inventory,original_result=result,destination=root/'revalidated.json')
+        assert review['new_generation_dispatches'] == 0 and 'runtime.json' in review['artifact_digests']
 
 
-def test_real_v4_worker_setup_keeps_credentials_in_worker_only(extension, monkeypatch):
+@pytest.mark.parametrize('network', ['disabled', 'enabled', 'leak', 'wrong_ca'])
+def test_real_v4_worker_setup_keeps_credentials_in_worker_only(extension, monkeypatch, network):
     import copy
     from fsf.remote.v2 import run_worker
 
@@ -211,13 +267,35 @@ def test_real_v4_worker_setup_keeps_credentials_in_worker_only(extension, monkey
     profile['policy']['credential_env_names'] = ['VOICE_KEY']
     recipe['environment']['credential_env_names'] = ['VOICE_KEY']
     monkeypatch.setenv('VOICE_KEY', 'fixture-worker-credential')
+    monkeypatch.setenv('FSF_REMOTE_WORKER_HTTPS_PROXY', 'http://fixture-user:fixture-password@127.0.0.1:9')
+    monkeypatch.setenv('HTTPS_PROXY', 'http://127.0.0.1:8')
+    ca = root/'ca with spaces.pem'
+    ca.write_bytes(b'fixture CA bytes')
+    monkeypatch.setenv('FSF_REMOTE_WORKER_CA_BUNDLE', str(ca))
+    profile['policy']['credential_env_names'] += ['FSF_REMOTE_WORKER_HTTPS_PROXY','FSF_REMOTE_WORKER_CA_BUNDLE']
+    profile['policy']['network_sources'].append('worker-ca-sha256:'+(sha(ca) if network != 'wrong_ca' else '0'*64))
     recipe['environment']['setup'] = [{'source': source, 'args': [
-        '{python}', '-c', "import os,pathlib,sys; assert 'VOICE_KEY' not in os.environ; "
+        '{python}', '-c', "import os,pathlib,sys; assert not set(os.environ).intersection("
+        "['VOICE_KEY','HTTPS_PROXY','SSL_CERT_FILE','FSF_REMOTE_WORKER_HTTPS_PROXY']); "
         "pathlib.Path(sys.argv[1]).write_text('setup passed')", '{workdir}/path with spaces']}]
-    recipe['steps'][0]['args'][2] = (
-        "import os; assert os.environ.get('VOICE_KEY');\n" + recipe['steps'][0]['args'][2])
+    prefix = "import os; assert os.environ.get('VOICE_KEY');\n"
+    if network == 'disabled':
+        prefix += "assert not os.environ.get('HTTPS_PROXY')\n"
+    else:
+        prefix += ("from pathlib import Path\nassert os.environ['HTTPS_PROXY'].endswith('127.0.0.1:9')\n"
+                   "assert Path(os.environ['REQUESTS_CA_BUNDLE']).read_bytes()==b'fixture CA bytes'\n"
+                   "assert not os.environ.get('FSF_REMOTE_WORKER_HTTPS_PROXY')\n"
+                   "print(os.environ['HTTPS_PROXY']); print(os.environ['SSL_CERT_FILE'])\n")
+    suffix = "\np.write_text(os.environ['HTTPS_PROXY'])\n" if network == 'leak' else ''
+    recipe['steps'][0]['args'][2] = prefix + recipe['steps'][0]['args'][2] + suffix
     request = prepare(extension, recipe)
     result = run_worker(request, store=store, output_root=root/'worker',
-                        approved_recipe=request['recipe']['recipe_digest'])
-    assert result['status'] == 'completed'
+                        approved_recipe=request['recipe']['recipe_digest'], local_runtime_network=network != 'disabled')
+    if network in {'leak', 'wrong_ca'}:
+        assert result['error_code'] == {'leak':'REMOTE_SECRET_OUTPUT','wrong_ca':'REMOTE_WORKER_CA_INVALID'}[network]
+        assert all(item['artifact_id'] not in {'result','execution_receipt'} for item in result['artifacts'])
+    else:
+        assert result['status'] == 'completed', result.get('error_code')
     assert (root/'worker'/request['request_digest']/'path with spaces').read_text() == 'setup passed'
+    for report in (root/'worker'/request['request_digest']/'operation-reports').glob('*.json'):
+        assert 'fixture-password' not in report.read_text() and 'worker-ca.pem' not in report.read_text()

@@ -6,6 +6,18 @@ from fsf.core.asset_library import AssetValidationError, _no_links, _path_parts
 from fsf.remote.contracts import RemoteError
 
 
+def resolve_argv_token(arg, replacements):
+    def replace(match):
+        name = match[1]
+        if name in replacements:
+            return replacements[name]
+        if name.startswith(("input.", "output.")):
+            raise RemoteError("REMOTE_SETUP_PLACEHOLDER")
+        return match[0]
+
+    return re.sub(r"\{([A-Za-z0-9_.-]+)\}", replace, arg)
+
+
 def setup_argv(args, root, replacements):
     if not any('{workdir' in arg for arg in args):
         return None

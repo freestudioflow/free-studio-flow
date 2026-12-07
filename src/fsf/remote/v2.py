@@ -16,7 +16,7 @@ from fsf import __version__
 from fsf.core.asset_library import _root,_no_links
 from fsf.core.edit_store import edit_lock,read_json
 from fsf.executors.subprocess_safety import run_safe_subprocess
-from fsf.remote.contracts import (RemoteError,seal,digest,sha,write_json,safe_path,reject_inline_credentials,
+from fsf.remote.contracts import (RemoteError, directory_size_bytes,seal,digest,sha,write_json,safe_path,reject_inline_credentials,
     validate_recipe as recipe_v1,validate_profile as profile_v1,compile_child_plan)
 from fsf.remote.artifacts import (ArtifactStore,shape,validate_reference,store_public_identity)
 from fsf.remote.gpu import authorize_gpu,cuda_inventory
@@ -146,7 +146,9 @@ def validate_profile(value,store=None):
     return copy.deepcopy(value)
 
 
-def validate_request(request,store=None):
+def validate_request(request,store=None,*,require_installed_worker=True):
+    """Check the sealed wire contract; executors additionally attest their installed code."""
+
     schema=request.get('schema_version') if request.get('schema_version') in {'fsf_remote_request_v3','fsf_remote_request_v4','fsf_remote_request_v5'} else 'fsf_remote_request_v2'
     shape(request,schema);reject_inline_credentials(request)
     if seal(request,'request_digest')['request_digest']!=request['request_digest']:raise RemoteError('REMOTE_INTEGRITY')
@@ -163,7 +165,9 @@ def validate_request(request,store=None):
         if request['policy']['deadline_seconds']>limits['seconds']:
             raise RemoteError('REMOTE_LIMITS_MISMATCH')
     recipe=validate_recipe(request['recipe'])
-    if request['fsf_version']!=__version__ or request['worker_core_sha256']!=worker_identity() or request['child']['plan']!=child_plan(recipe):
+    if (request['child']['plan']!=child_plan(recipe)
+            or require_installed_worker and (request['fsf_version']!=__version__
+                or request['worker_core_sha256']!=worker_identity())):
         raise RemoteError('REMOTE_WORKER_VERSION')
     binding=digest({'parent':request['parent'],'recipe':recipe['recipe_digest'],'inputs':request['inputs'],'segment':request['segment']})
     if request['child']!={'job_id':'child_'+binding[:24],'run_id':'run_'+binding[24:48],'attempt_id':request['parent']['attempt_id'],'plan':child_plan(recipe)}:
@@ -197,7 +201,7 @@ def validate_request(request,store=None):
     all_refs=[request['worker_wheel'],*(a['reference'] for a in request['inputs'])]
     if request['worker_wheel']['artifact_id']!='worker_wheel' or request['worker_wheel']['role']!='worker_wheel':raise RemoteError('REMOTE_WHEEL')
     filename=Path(request['worker_wheel']['object_key']).name
-    if not filename.startswith('free_studio_flow-') or not filename.endswith('-py3-none-any.whl') or request['worker_wheel']['size_bytes']>64*1024*1024:
+    if filename!='free_studio_flow-'+request['fsf_version']+'-py3-none-any.whl' or request['worker_wheel']['size_bytes']>64*1024*1024:
         raise RemoteError('REMOTE_WHEEL')
     if store:
         if request['store_binding']['config_digest']!=store_public_identity(store.profile):raise RemoteError('REMOTE_STORE_FORBIDDEN')
@@ -216,7 +220,8 @@ def _recipe_allowed(recipe,profile):
 
 
 def check_authorization(request,profile,store,*,new_submission=True):
-    profile=validate_profile(profile,store);request=validate_request(request,store)
+    profile=validate_profile(profile,store)
+    request=validate_request(request,store,require_installed_worker=new_submission)
     if os.environ.get('FSF_REMOTE_DEPTH'):raise RemoteError('REMOTE_NESTING_FORBIDDEN')
     if not profile['authorized'] or request['profile_id']!=profile['profile_id'] or request['adapter_digest']!=digest(profile) or not _recipe_allowed(request['recipe'],profile):
         raise RemoteError('REMOTE_NOT_AUTHORIZED')
@@ -292,7 +297,7 @@ def prepare_request(definition,recipe,*,profile,store,inputs,wheel,segment,outpu
     return request
 
 
-def run_worker(request,*,store,output_root,approved_recipe):
+def run_worker(request,*,store,output_root,approved_recipe,local_runtime_network=False):
     request=validate_request(request,store)
     old_cancel=store.cancelled
     cancel_path=_root(output_root)/request['request_digest']/'cancel'
@@ -303,7 +308,8 @@ def run_worker(request,*,store,output_root,approved_recipe):
     try:
         with store.budget(time.monotonic()+request['policy']['deadline_seconds']), scope:
             try:
-                return _run_worker(request,store=store,output_root=output_root,approved_recipe=approved_recipe)
+                return _run_worker(request,store=store,output_root=output_root,approved_recipe=approved_recipe,
+                                   local_runtime_network=local_runtime_network)
             except BaseException as exc:
                 key=request.get('request_digest','')
                 if re.fullmatch('[0-9a-f]{64}',key):
@@ -314,7 +320,7 @@ def run_worker(request,*,store,output_root,approved_recipe):
     finally:store.cancelled=old_cancel
 
 
-def _run_worker(request,*,store,output_root,approved_recipe):
+def _run_worker(request,*,store,output_root,approved_recipe,local_runtime_network=False):
     request=validate_request(request,store)
     if request['recipe']['recipe_digest']!=approved_recipe:raise RemoteError('REMOTE_RECIPE_NOT_APPROVED')
     root=_root(output_root);key=request['request_digest'];directory=root/key
@@ -349,6 +355,9 @@ def _run_worker(request,*,store,output_root,approved_recipe):
         if journal['request_digest']!=key or seal(journal,'journal_digest')['journal_digest']!=journal.get('journal_digest'):raise RemoteError('REMOTE_CHILD_JOURNAL')
         env={k:os.environ[k] for k in ('PATH','SystemRoot','WINDIR','TEMP','TMP') if k in os.environ}
         from fsf.remote.environment import install_environment,worker_credentials
+        from fsf.remote.worker_network import authorized_settings, worker_network
+        network_settings = authorized_settings(request, os.environ) if local_runtime_network else {}
+        network_secrets = set()
         env.update(worker_credentials(recipe['environment']['credential_env_names'],
                                       request['policy']['credential_env_names'], source=os.environ))
         env['FSF_REMOTE_DEPTH']='1'
@@ -367,21 +376,33 @@ def _run_worker(request,*,store,output_root,approved_recipe):
         for step in recipe['steps']:
             for spec in step['outputs']:replacements['output.'+spec['artifact_id']]=str(safe_path(outputs,spec['path'],exists=False))
         write_json(directory/'request.json',request)
-        def run(args,installation=False,stdin_manifest=False):
+        def run(args,installation=False,stdin_manifest=False,recipe_step=False):
             left=deadline-time.monotonic()
             if left<=0:raise RemoteError('REMOTE_DEADLINE_EXCEEDED')
-            def resolve(arg):
-                return re.sub(r'\{([A-Za-z0-9_.-]+)\}',lambda m:replacements[m[1]],arg)
+            from fsf.remote.setup_paths import resolve_argv_token
             from fsf.remote.diagnostics import now,record
             started=now();clock=time.monotonic()
-            from contextlib import nullcontext
+            from contextlib import ExitStack
             try:
                 argv = None
                 if installation and is_v4(recipe):
                     from fsf.remote.setup_paths import setup_argv
                     argv = setup_argv(args, directory, replacements)
-                with ((directory/'input-bindings.json').open('rb') if stdin_manifest else nullcontext(None)) as stream:
-                    result=run_safe_subprocess(argv if argv is not None else [resolve(a) for a in args],cwd=directory,env=install_environment(env,request['policy']['credential_env_names']) if installation else env,
+                with ExitStack() as stack:
+                    step_env = install_environment(env, request['policy']['credential_env_names']) if installation else env
+                    if recipe_step and network_settings:
+                        private = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='.worker-net-', dir=runtime)))
+                        step_env, secrets = worker_network(env, network_settings, request['policy']['network_sources'], private)
+                        network_secrets.update(secrets)
+                        environment['worker_runtime_network'] = {
+                            'status': 'configured', 'settings': sorted(network_settings),
+                            'ca_sha256': sha(private/'worker-ca.pem') if 'SSL_CERT_FILE' in step_env else None,
+                        }
+                    stream = stack.enter_context((directory/'input-bindings.json').open('rb')) if stdin_manifest else None
+                    result=run_safe_subprocess(argv if argv is not None else [
+                        resolve_argv_token(a, replacements) for a in args
+                    ],cwd=directory,env=step_env,
+                        extra_tokens=['secret='+s for s in sorted(network_secrets)] if recipe_step and network_secrets else None,
                         stdin=stream,inherit_env=False,timeout_seconds=left,cancel_check=lambda:(directory/'cancel').exists(),output_limit_bytes=16*1024*1024)
             except BaseException as exc:
                 from fsf.remote.diagnostics import safe_code
@@ -411,7 +432,7 @@ def _run_worker(request,*,store,output_root,approved_recipe):
                     from fsf.remote.environment import installation_error
                     raise RemoteError(installation_error(result.stderr))
                 raise RemoteError('REMOTE_COMMAND_FAILED')
-            if sum(p.stat().st_size for p in directory.rglob('*') if p.is_file())>request['policy']['disk_mb']*1024*1024:raise RemoteError('REMOTE_DISK_LIMIT')
+            if directory_size_bytes(directory)>request['policy']['disk_mb']*1024*1024:raise RemoteError('REMOTE_DISK_LIMIT')
             return result
         artifacts=[];error=None;ack={}
         try:
@@ -452,12 +473,12 @@ def _run_worker(request,*,store,output_root,approved_recipe):
                 journal['steps'][sid]={'status':'running','step_digest':digest(step)}
                 journal=seal(journal,'journal_digest');write_json(journal_path,journal)
                 args,stdin_manifest=step_arguments(recipe,step,request) if is_v4(recipe) else (step['args'],False)
-                run(args,stdin_manifest=stdin_manifest)
+                run(args,stdin_manifest=stdin_manifest,recipe_step=True)
                 observed=[]
                 for spec in step['outputs']:
                     path=safe_path(outputs,spec['path'])
                     from fsf.remote.contracts import reject_credential_bytes
-                    reject_credential_bytes(path,[env.get(name) for name in recipe['environment']['credential_env_names']])
+                    reject_credential_bytes(path,[*network_secrets, *(env.get(name) for name in recipe['environment']['credential_env_names'])])
                     observed.append({'path':spec['path'],'sha256':sha(path),'size_bytes':path.stat().st_size})
                 journal['steps'][sid]={'status':'completed','step_digest':digest(step),'outputs':observed}
                 journal=seal(journal,'journal_digest');write_json(journal_path,journal)
@@ -572,7 +593,7 @@ def discover_result(request,store):
 
 def collect_diagnostics(request, *, store, directory):
     """Retrieve bound failure evidence without accepting media or releasing cost."""
-    validate_request(request,store)
+    validate_request(request,store,require_installed_worker=False)
     from fsf.remote.diagnostics import safe_text
     with tempfile.TemporaryDirectory(prefix='.diagnostics-',dir=directory) as temporary:
         root=Path(temporary)
@@ -606,7 +627,7 @@ def collect_diagnostics(request, *, store, directory):
 
 
 def collect_result(request,*,store,directory,recovery=False):
-    if 'limits' in request:validate_request(request,store)
+    if 'limits' in request:validate_request(request,store,require_installed_worker=False)
     directory=_root(directory);state=directory/'transfer';state.mkdir(exist_ok=True)
     scratch=Path(tempfile.mkdtemp(prefix='.v2-collect-',dir=directory))
     try:

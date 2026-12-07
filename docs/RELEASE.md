@@ -12,6 +12,29 @@ remain `prodocux==0.3.0rc7`, `pdx-artifact-engine==0.3.0a8`, and
 `pdx-adapter-media==0.2.0a3`. Do not publish a stable `0.1.0` until those
 pins leave rc/a.
 
+## Release notes (0.1.0rc16)
+
+- Preserve status and fetch for in-flight remote requests across worker
+  generations. New submissions still attest the installed worker and wheel.
+- Separate the dispatch deadline from the native bootstrap execution budget,
+  expose the bootstrap timing phases, and distinguish an unanchored runtime
+  estimate from a matching operator observation.
+- Preserve literal braces in setup arguments and retry temporary Kaggle
+  dataset-readiness failures against the same dataset identity.
+- Add director DAG tools for authored controls, scoped repair, and
+  independently bound visual and audio evidence. Semantic review accepts
+  operator-configured command adapters and carries unresolved checks forward
+  against the same media and contract.
+
+### Accepted limits
+
+The overlap regression uses a local adapter. Same-checkout parallel dispatch
+on live Kaggle and external semantic review services require separate
+qualification. The Linux validation environment omits the optional NumPy
+visibility-buffer tests. The evidence supplied for the Muse report is an
+issue index. Full continuous-take delivery, complete reference
+reconstruction, and long-form neural production remain future work.
+
 ## Release notes (0.1.0rc15)
 
 Version `0.1.0rc15` is published from tag `v0.1.0rc15` at commit

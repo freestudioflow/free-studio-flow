@@ -3,6 +3,7 @@ from email.message import Message
 import hashlib
 import io
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,30 @@ from fsf.remote.contracts import RemoteError
 from fsf.remote.kaggle_native import publish_private_dataset
 from test_streaming_api import limits
 from test_kaggle_native import native, case, remote_wheel
+
+
+def test_dataset_ready_retries_poll_without_recreating(tmp_path, monkeypatch):
+    attempts=iter([None, TimeoutError(), 'pending', 'ready'])
+    creates=[]
+    sleeps=[]
+
+    class API:
+        def dataset_status(self, ref):
+            state=next(attempts)
+            if isinstance(state, Exception):raise state
+            return state
+
+        def dataset_create_new(self, folder, **kwargs):
+            creates.append(folder)
+
+        def dataset_metadata(self, ref, path):
+            (Path(path)/'dataset-metadata.json').write_text('{"isPrivate":true}')
+
+    archive=tmp_path/'input.zip'
+    archive.write_bytes(b'payload')
+    monkeypatch.setattr('fsf.remote.kaggle_native.time.sleep', sleeps.append)
+    publish_private_dataset(API(),'owner/dataset',archive,tmp_path)
+    assert len(creates)==1 and sleeps==[3,6]
 
 
 @pytest.mark.parametrize("phase,expected", [

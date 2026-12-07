@@ -182,9 +182,13 @@ class V2Adapter:
             env['FSF_REMOTE_VERIFIERS_FILE']=os.environ['FSF_REMOTE_VERIFIERS_FILE']
         for name in request['recipe']['environment']['credential_env_names']:
             if name in request['policy']['credential_env_names'] and name in os.environ:env[name]=os.environ[name]
+        from fsf.remote.worker_network import authorized_settings
+        network = authorized_settings(request, os.environ)
+        env.update(network)
         target=Path(self.profile['settings']['worker_root']);target.mkdir(exist_ok=True)
         process=subprocess.Popen([self.profile['settings']['python'],'-m','fsf.cli','remote','worker-v2',str(directory/'request.json'),
-            '--store',self.store_config,'--out',str(target),'--recipe-digest',request['recipe']['recipe_digest']],
+            '--store',self.store_config,'--out',str(target),'--recipe-digest',request['recipe']['recipe_digest'],
+            *(['--local-runtime-network'] if network else [])],
             env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name=='nt' else 0,start_new_session=os.name!='nt')
         return {'pid':process.pid,'request_digest':key}

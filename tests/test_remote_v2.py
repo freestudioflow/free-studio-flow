@@ -145,6 +145,20 @@ def test_new_client_state_cannot_reset_shared_allocation_or_duplicate_intent(cas
     assert adapter.count==1
 
 
+def test_runtime_timing_anchor_does_not_attest_execution():
+    from fsf.remote.preflight_v2 import runtime_timing
+
+    request = dict(recipe={"id": "recipe"}, worker_core_sha256="a" * 64,
+                   parameters={"width": 360}, segment={"frames": 24}, inputs=[],
+                   expected_media_contract=None)
+    timing = runtime_timing(request, None)
+    assert timing["basis"] == "unanchored"
+    anchor = dict(shape_sha256=timing["shape_sha256"], observed_seconds=120, runtime="T4")
+    assert runtime_timing(request, anchor)["basis"] == "matching_operator_observation"
+    assert runtime_timing(request, anchor)["status"] == "unverified"
+    assert runtime_timing({**request, "parameters": {"width": 720}}, anchor)["basis"] == "unanchored"
+
+
 def test_v2_static_preflight_does_not_contact_store(case,monkeypatch):
     root,service,store,profile,request=case
     from fsf.remote.preflight_v2 import preflight
@@ -159,3 +173,93 @@ def test_result_identity_tampering_rejected(case,field,value):
     result=run_worker(request,store=store,output_root=root/'worker',approved_recipe=request['recipe']['recipe_digest'])
     result[field]=value;result=seal(result,'result_digest')
     with pytest.raises(RemoteError):validate_result(result,request,store)
+
+
+def test_pending_job_survives_new_worker_generation(case, remote_wheel, monkeypatch):
+    import shutil
+    import zipfile
+    from fsf.remote.v2 import wheel_identity
+
+    root, _, store, profile, first = case
+    adapter = Adapter(store, root)
+    submit(first, profile=profile, store=store, state_root=root/'state',
+           store_config='unused', adapter=adapter)
+    adapter.provider = 'running'
+
+    variant = root/remote_wheel.name
+    shutil.copyfile(remote_wheel, variant)
+    with zipfile.ZipFile(variant, 'a') as wheel:
+        wheel.writestr('fsf/parallel_preparation.py', '# unrelated module\n')
+    next_core = wheel_identity(variant)
+    assert first['worker_core_sha256'] != next_core
+    monkeypatch.setattr('fsf.remote.v2.worker_identity', lambda: next_core)
+    with pytest.raises(RemoteError, match='REMOTE_WORKER_VERSION'):
+        run_worker(first, store=store, output_root=root/'worker', approved_recipe=first['recipe']['recipe_digest'])
+
+    second_ref = store.put(variant, artifact_id='worker_wheel', key='jobs/inputs/next/'+variant.name,
+                           role='worker_wheel', media_type='application/zip', state_root=root/'transfer')
+    definition = {key:copy.deepcopy(first[key]) for key in ('parent','parameters','video_condition',
+                                'consistency_requirements','expected_media_contract')}
+    definition['inputs'] = {}
+    definition['parent']['job_id'] = 'second_job'
+    second = prepare_request(definition, first['recipe'], profile=profile, store=store, inputs={},
+                             wheel=second_ref, segment=first['segment'], output=root/'prepared')
+    assert second['worker_core_sha256'] == next_core
+    assert update(first['request_digest'], profile=profile, store=store, state_root=root/'state',
+                  store_config='unused', action='status', adapter=adapter)['provider_status'] == 'running'
+    submit(second, profile=profile, store=store, state_root=root/'state', store_config='unused', adapter=adapter)
+    assert submit(first, profile=profile, store=store, state_root=root/'state',
+                  store_config='unused', adapter=adapter)['submitted_count'] == 1
+    adapter.provider = 'completed'
+    for request in (first, second):
+        assert update(request['request_digest'], profile=profile, store=store, state_root=root/'state',
+                      store_config='unused', action='fetch', adapter=adapter)['status'] == 'verified'
+    adapter.provider = 'failed'
+    assert update(first['request_digest'], profile=profile, store=store, state_root=root/'state',
+                  store_config='unused', action='status', adapter=adapter)['status'] == 'verified'
+    assert adapter.count == 2
+
+
+@pytest.mark.parametrize('kind', ['hardlink','symlink'])
+def test_disk_budget_counts_file_identity_inside_job(tmp_path,kind):
+    import os
+    from fsf.remote.contracts import directory_size_bytes
+
+    job = tmp_path/'job'
+    job.mkdir()
+    blob = job/'blob'
+    blob.write_bytes(b'weight')
+    try:
+        if kind == 'hardlink':
+            os.link(blob, job/'alias')
+        else:
+            (job/'alias').symlink_to(blob)
+    except OSError as exc:
+        if not isinstance(exc, PermissionError) and getattr(exc, 'winerror', None) != 1314:
+            raise
+        pytest.skip(f'{kind} is unavailable in this environment')
+    assert directory_size_bytes(job) == len(b'weight')
+
+
+def test_request_v3_precision_matches_standalone_recipe_v3():
+    from importlib import resources
+    from jsonschema import Draft202012Validator
+
+    def precision_fields(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == 'precision' and isinstance(item,dict):
+                    yield item
+                yield from precision_fields(item)
+        elif isinstance(value,list):
+            for item in value:
+                yield from precision_fields(item)
+
+    schemas=resources.files('fsf.schemas')
+    recipe=json.loads(schemas.joinpath('fsf_remote_recipe_v3.schema.json').read_text(encoding='utf-8'))
+    request=json.loads(schemas.joinpath('fsf_remote_request_v3.schema.json').read_text(encoding='utf-8'))
+    standalone,=precision_fields(recipe)
+    embedded,=precision_fields(request)
+    assert standalone==embedded
+    assert Draft202012Validator(embedded).is_valid('int8_convrot')
+    assert not Draft202012Validator(embedded).is_valid('')

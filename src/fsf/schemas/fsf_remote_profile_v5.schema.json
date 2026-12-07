@@ -49,6 +49,11 @@
           "minimum": 1,
           "maximum": 86400
         },
+        "dispatch_deadline_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
         "network_sources": {
           "type": "array",
           "items": {

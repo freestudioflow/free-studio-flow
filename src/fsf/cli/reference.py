@@ -10,7 +10,7 @@ from fsf.production.reference_analysis import analyze
 
 def main(argv=None):
     parser=_Parser(prog="fsf reference")
-    parser.add_argument("operation",choices=["analyze", "organize", "draft", "compare"])
+    parser.add_argument("operation",choices=["analyze", "coverage", "organize", "draft", "compare"])
     parser.add_argument("source")
     parser.add_argument("--out",required=True)
     parser.add_argument("--seconds",type=int,default=120)
@@ -24,8 +24,25 @@ def main(argv=None):
     parser.add_argument("--reference-media", help="Original analysis source for a comparison sheet")
     parser.add_argument("--delivery", help="Verified post-production delivery directory")
     parser.add_argument("--expect", help="Current output digest for revision CAS")
+    parser.add_argument("--window-seconds", type=int, help="Coverage core window duration, at most 100 seconds")
     try:
         args=parser.parse_args(argv)
+        if args.operation == "coverage":
+            from fsf.production.reference_coverage import analyze_windows
+
+            if (any((args.spec, args.entities, args.edit, args.reference_media, args.delivery,
+                     args.expect, args.audio_source, args.classifier, args.detector, args.contacts))
+                    or not 1 <= args.seconds <= 5400
+                    or args.window_seconds is not None and not 1 <= args.window_seconds <= 100):
+                raise ProductionError("REFERENCE_INVALID")
+            result, reused = analyze_windows(args.source, args.out, seconds=args.seconds,
+                                             window_seconds=args.window_seconds or 100)
+            print(json.dumps({"ok": True, "coverage_digest": result["coverage_digest"],
+                              "windows": len(result["observations"]), "reused": reused,
+                              "coverage": result["coverage"]}))
+            return 0
+        if args.window_seconds is not None:
+            raise ProductionError("REFERENCE_INVALID")
         if args.operation == "compare":
             from fsf.production.reference_compare import attach_sheet, compare
 
