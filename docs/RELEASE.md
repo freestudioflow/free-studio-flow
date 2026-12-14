@@ -5,7 +5,7 @@ Releases are the approval boundary; PyPI receives the already-approved wheel
 and source archive unchanged through Trusted Publishing. There is no
 long-lived PyPI token.
 
-The current published pre-release is **`0.1.0rc16`**, available on PyPI.
+The current published pre-release is **`0.1.0rc17`**, available on PyPI.
 Existing PyPI versions are immutable and must not be rebuilt or re-uploaded.
 Runtime pins
 remain `prodocux==0.3.0rc7`, `pdx-artifact-engine==0.3.0a8`, and
@@ -14,7 +14,13 @@ pins leave rc/a.
 
 ## Release notes (0.1.0rc17)
 
-RC17 is a source release candidate. The published install examples still select RC16.
+Version `0.1.0rc17` is published from tag `v0.1.0rc17` at commit
+`40e79f694497213b2ffada8271437ac9bb08708d`. GitHub and PyPI serve the same verified files.
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| free_studio_flow-0.1.0rc17-py3-none-any.whl | 784220 | `cf058700db452ad856ff6851717422f3f9c293d622ba58c1cfdbd6c456968fd8` |
+| free_studio_flow-0.1.0rc17.tar.gz | 1010440 | `5b1c715ae3f404fd6ac938d8fc818648a0127945c233bbc00ae447661e3ce98e` |
 
 - `fsf production advance-take` persists request identity and accepted windows, retries incomplete review on the same candidate, and checks scope and protected content after a repair. `guide-window` exposes the review decision for a single candidate.
 - Remote recipe validation aligns embedded precision fields across supported request versions. Model, artifact, GPU, and voice checks expose structured diagnostics. Completed remote jobs become verified after successful collection.
