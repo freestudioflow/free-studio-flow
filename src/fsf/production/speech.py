@@ -185,6 +185,29 @@ def _file_hash(path,deadline):
     return h.hexdigest()
 
 
+def verify_dialogue_pcm(audio_path, deadline, *, require_signal=False):
+    """Decode all PCM bytes, enforcing the shared dialogue format and clock."""
+    with _open_reader(audio_path) as stream, wave.open(stream, 'rb') as sound:
+        channels, width, declared = sound.getnchannels(), sound.getsampwidth(), sound.getnframes()
+        if sound.getframerate() != RATE or channels not in (1, 2) or width not in (1, 2, 3, 4) or sound.getcomptype() != 'NONE':
+            _invalid()
+        count, has_signal = 0, False
+        silent_byte = 128 if width == 1 else 0
+        while block := sound.readframes(8192):
+            if time.monotonic() >= deadline:
+                raise ProductionError('PRODUCTION_SPEECH_DEADLINE')
+            if len(block) % (channels*width):
+                _invalid()
+            count += len(block)//(channels*width)
+            if require_signal and not has_signal:
+                has_signal = block.count(silent_byte) != len(block)
+        if count != declared or count < 1:
+            raise ProductionError('PRODUCTION_SPEECH_DECODE_FAILED')
+        if require_signal and not has_signal:
+            raise ProductionError('PRODUCTION_SPEECH_SILENT')
+    return count
+
+
 def recognize_dialogue(audio_path,expected,*,recognizer,recognizer_digest,seconds=300):
     """Optional caller-owned ASR callback(path, expected, deadline).
 
@@ -197,14 +220,7 @@ def recognize_dialogue(audio_path,expected,*,recognizer,recognizer_digest,second
     if not callable(recognizer):raise ProductionError('PRODUCTION_SPEECH_RECOGNIZER_REQUIRED')
     deadline=time.monotonic()+seconds;before=_file_hash(audio_path,deadline)
     try:
-        with _open_reader(audio_path) as stream,wave.open(stream,'rb') as sound:
-            channels=sound.getnchannels();width=sound.getsampwidth();declared=sound.getnframes();count=0
-            if sound.getframerate()!=RATE or channels not in (1,2) or width not in (1,2,3,4) or sound.getcomptype()!='NONE':_invalid()
-            while block:=sound.readframes(8192):
-                if time.monotonic()>=deadline:raise ProductionError('PRODUCTION_SPEECH_DEADLINE')
-                if len(block)%(channels*width):_invalid()
-                count+=len(block)//(channels*width)
-            if count!=declared or count<1:raise ProductionError('PRODUCTION_SPEECH_DECODE_FAILED')
+        count=verify_dialogue_pcm(audio_path,deadline)
         try:result=recognizer(audio_path,copy.deepcopy(expected),deadline)
         except Exception:raise ProductionError('PRODUCTION_SPEECH_ANALYSIS_FAILED') from None
     except ProductionError:raise

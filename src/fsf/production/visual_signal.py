@@ -71,42 +71,49 @@ def measure_tracked_indicator(video, profile: Mapping):
     return records
 
 
-def verify_staged_indicators(video, events, plates, *, start):
+def verify_staged_indicators(video, events, plates, *, start, prior_spans=()):
     """Check visible, moving equipment against the unmodified authored pixels."""
     import cv2 as cv
     import numpy as np
     from PIL import Image
 
     frames = {}
+    spans = sorted([*prior_spans, (start, video, plates)], key=lambda span: span[0])
     for name, event in events.items():
         for row in event["frames"]:
-            if row["visible"] and start <= row["frame"] < start + len(plates):
+            if row["visible"] and any(first <= row["frame"] < first + len(images)
+                                      for first, _, images in spans):
                 frames.setdefault(row["frame"], []).append((name, row))
     checked = {name: [] for name in events}
     mismatches = {name: [] for name in events}
-    capture = cv.VideoCapture(str(video))
-    try:
-        for index, plate in enumerate(plates):
-            ok, decoded = capture.read()
-            if not ok:
-                raise ValueError("candidate video is truncated")
-            if start + index not in frames:
-                continue
-            h, w = decoded.shape[:2]
-            with Image.open(plate) as image:
-                expected = np.asarray(image.convert("RGB").resize((w, h), Image.Resampling.BILINEAR))
-            rgb = cv.cvtColor(decoded, cv.COLOR_BGR2RGB)
-            for name, row in frames[start + index]:
-                x0, y0, x1, y1 = [round(a * b) for a, b in zip(row["box"], (w, h, w, h), strict=True)]
-                if not (0 <= x0 < x1 <= w and 0 <= y0 < y1 <= h):
+    # Prefer the already delivered frames when a render window carries a
+    # co-timed continuation frame. An absolute frame is evidence only once.
+    seen = set()
+    for span_start, span_video, span_plates in spans:
+        capture = cv.VideoCapture(str(span_video))
+        try:
+            for index, plate in enumerate(span_plates):
+                frame = span_start + index
+                ok, decoded = capture.read()
+                if not ok:
+                    raise ValueError("candidate video is truncated")
+                if frame not in frames or frame in seen:
                     continue
-                if not np.array_equal(rgb[y0:y1, x0:x1], expected[y0:y1, x0:x1]):
-                    # A nearer actor may hide the pointer. Such frames cannot supply reveal evidence.
-                    mismatches[name].append(start + index)
-                    continue
-                checked[name].append(row)
-    finally:
-        capture.release()
+                seen.add(frame)
+                h, w = decoded.shape[:2]
+                with Image.open(plate) as image:
+                    expected = np.asarray(image.convert("RGB").resize((w, h), Image.Resampling.BILINEAR))
+                rgb = cv.cvtColor(decoded, cv.COLOR_BGR2RGB)
+                for name, row in frames[frame]:
+                    x0, y0, x1, y1 = [round(a * b) for a, b in zip(row["box"], (w, h, w, h), strict=True)]
+                    if not (0 <= x0 < x1 <= w and 0 <= y0 < y1 <= h):
+                        continue
+                    if not np.array_equal(rgb[y0:y1, x0:x1], expected[y0:y1, x0:x1]):
+                        mismatches[name].append(frame)
+                        continue
+                    checked[name].append(row)
+        finally:
+            capture.release()
     out = {}
     for name, rows in checked.items():
         event = events[name]

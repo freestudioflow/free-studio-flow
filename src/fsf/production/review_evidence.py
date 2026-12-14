@@ -3,6 +3,36 @@
 from fsf.production.contracts import ProductionError
 
 
+def parse_timed_observation(text, *, seconds, earliest=0, minimum_observations=1):
+    """Accept two review response formats while requiring actual timed evidence."""
+    import json
+    import re
+
+    text = text.strip()
+    fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, flags=re.DOTALL | re.I)
+    if fence:
+        text = fence[1]
+    try:
+        row = json.loads(text)
+    except ValueError:
+        matched = re.fullmatch(r"(pass|fail|unknown)\s*:\s*(.+)", text.replace("**", ""), flags=re.I)
+        row = {"status": matched[1].lower(), "evidence": matched[2]} if matched else None
+    if not isinstance(row, dict) or row.get("status") not in ("pass", "fail"):
+        return None
+    evidence = row.get("evidence")
+    if not isinstance(evidence, str):
+        return None
+    timestamps = re.findall(r"(?<![\w.])(\d+(?:\.\d+)?)\s*s(?:ec(?:onds?)?)?\b", evidence)
+    words = re.sub(r"\d+(?:\.\d+)?\s*s(?:ec(?:onds?)?)?\b|\band\b", "", evidence, flags=re.I)
+    observations = {float(value) for value in timestamps}
+    if (len(observations) < minimum_observations
+            or any(value < earliest - .05 or value > seconds + .05 for value in observations)):
+        return None
+    if len(re.findall(r"\b[A-Za-z]{3,}\b", words)) < 3:
+        return None
+    return {"status": row["status"], "evidence": evidence}
+
+
 def command_reviewer(argv, media):
     """Adapt a configured argv command that reads a bound review request on stdin."""
     import json

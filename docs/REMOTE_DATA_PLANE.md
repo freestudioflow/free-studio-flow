@@ -535,3 +535,18 @@ Without a matching observation, timing is marked unanchored.
 
 Native Kaggle dataset readiness is polled with bounded backoff before
 submission. A readiness retry reuses the same dataset identity.
+# Remote completion and verification
+
+`status-v2` reports `remote_completed` when the provider finishes. Use that
+state to trigger `fetch-v2` and verify the retained artifacts. A successful
+fetch advances the ledger to `verified`. Subsequent status calls retain
+verification. A provider completion can still have missing or invalid output.
+
+Model-receipt failures retain the existing error code and include a structured
+subcheck when available. Keep `observed_files` reserved for the locked weight
+inventory. Media observations belong in separate producer evidence.
+
+Voice receipts attest to the verified artifact and technical checks. For
+dialogue delivery, run `production speech-recognize` with an authorized ASR
+adapter and then `production speech-check --audio` against the actual WAV,
+the expected events, and the transcript. Listening review remains separate.

@@ -103,7 +103,7 @@ The PyPI install below selects the latest verified release. For RC16 changes,
 artifact digests, and accepted limits, see [release notes](docs/RELEASE.md#release-notes-010rc16).
 
 <!-- pypi-release-status:start -->
-Source version in this branch: **`0.1.0rc16`**.
+Source version in this branch: **`0.1.0rc17`**. See the [RC17 candidate notes](docs/RELEASE.md#release-notes-010rc17) for source features and verification scope.
 
 Latest verified PyPI release: **[`0.1.0rc16`](https://pypi.org/project/free-studio-flow/0.1.0rc16/)**,
 published from tag **[`v0.1.0rc16`](https://github.com/freestudioflow/free-studio-flow/releases/tag/v0.1.0rc16)**

@@ -12,6 +12,15 @@ remain `prodocux==0.3.0rc7`, `pdx-artifact-engine==0.3.0a8`, and
 `pdx-adapter-media==0.2.0a3`. Do not publish a stable `0.1.0` until those
 pins leave rc/a.
 
+## Release notes (0.1.0rc17)
+
+RC17 is a source release candidate. The published install examples still select RC16.
+
+- `fsf production advance-take` persists request identity and accepted windows, retries incomplete review on the same candidate, and checks scope and protected content after a repair. `guide-window` exposes the review decision for a single candidate.
+- Remote recipe validation aligns embedded precision fields across supported request versions. Model, artifact, GPU, and voice checks expose structured diagnostics. Completed remote jobs become verified after successful collection.
+- `speech-check --audio` binds the transcription to the WAV bytes and validates the decoded PCM clock and scripted text.
+- Two short L40S cases used separate Wan backends, independent vision review, and a controlled single-frame repair. The evidence covers workflow behavior. Full-length continuity, natural defect repair, and film quality remain pending. Archive compatibility for selected Muse receipts was checked offline using a pinned evidence bundle. The LTX-2.3 verifier remains pending.
+
 ## Release notes (0.1.0rc16)
 
 Version `0.1.0rc16` is published from tag `v0.1.0rc16` at commit

@@ -37,6 +37,15 @@ def main(argv=None):
     imported.add_argument("--control-id",required=True,action=_Once)
     verify = commands.add_parser("verify-control",help="Verify the retained source bytes")
     verify.add_argument("bundle")
+    rigged = commands.add_parser("verify-rigged-take", help="Verify rendered rig contact, occlusion and window continuity")
+    rigged.add_argument("brief")
+    rigged.add_argument("windows")
+    guidance = commands.add_parser("guide-window", help="Route bound review evidence to recheck, repair or acceptance")
+    for name in ("brief", "candidate", "review", "capabilities"):
+        guidance.add_argument(name)
+    take = commands.add_parser("advance-take", help="Resume a take through generation, review and scoped repair")
+    for name in ("plan", "state", "adapters"):
+        take.add_argument(name)
     segments = commands.add_parser("segments",help="Compile global core and context frame mappings")
     segments.add_argument("bundle")
     segments.add_argument('--qualification-probe',action='store_true',help='Compile an explicitly probe-only unqualified capability')
@@ -167,7 +176,10 @@ def main(argv=None):
     for flag in ('remaining-units','plan-digest'):forecast.add_argument('--'+flag,required=True,action=_Once)
     speech=commands.add_parser('speech-check',help='Verify declared ASR/dialogue events against explicit sample policy')
     speech.add_argument('expected')
-    for flag in ('transcript','policy','artifact-sha256'):speech.add_argument('--'+flag,required=True,action=_Once)
+    for flag in ('transcript','policy'):speech.add_argument('--'+flag,required=True,action=_Once)
+    speech_source = speech.add_mutually_exclusive_group(required=True)
+    speech_source.add_argument('--artifact-sha256', action=_Once)
+    speech_source.add_argument('--audio', action=_Once, help='Bind coverage to the actual PCM WAV')
     recognize = commands.add_parser('speech-recognize', help='Run an authorized operator ASR adapter on actual PCM speech')
     recognize.add_argument('audio')
     for flag in ('expected','recognizer','work','out'):
@@ -380,8 +392,25 @@ def main(argv=None):
                     work_root=args.work,seconds=300 if args.seconds is None else args.seconds)
                 publish(path,result)
         elif args.operation=='speech-check':
-            from fsf.production.speech import evaluate_dialogue_coverage
-            result=evaluate_dialogue_coverage(read_json(args.expected),read_json(args.transcript),read_json(args.policy),artifact_sha256=args.artifact_sha256)
+            from fsf.production.speech import RATE, evaluate_dialogue_coverage, verify_dialogue_pcm
+            transcript = read_json(args.transcript)
+            artifact_sha256 = args.artifact_sha256
+            if args.audio:
+                import wave
+                from pathlib import Path
+                from time import monotonic
+                from fsf.production.control import file_identity
+                artifact_sha256 = file_identity(args.audio)['sha256']
+                try:
+                    count = verify_dialogue_pcm(Path(args.audio), monotonic() + 300, require_signal=True)
+                except (OSError, EOFError, wave.Error) as exc:
+                    raise ProductionError('PRODUCTION_SPEECH_PCM') from exc
+                if (RATE, count) != (transcript.get('sample_rate'), transcript.get('sample_count')):
+                    raise ProductionError('PRODUCTION_SPEECH_SAMPLE_COUNT')
+                if file_identity(args.audio)['sha256'] != artifact_sha256:
+                    raise ProductionError('PRODUCTION_SPEECH_SOURCE_CHANGED')
+            result=evaluate_dialogue_coverage(read_json(args.expected),transcript,read_json(args.policy),
+                                              artifact_sha256=artifact_sha256)
         elif args.operation=='ducking-envelope':
             from fsf.production.speech import build_ducking_envelope
             result=build_ducking_envelope(read_json(args.coverage),target_track_id=args.track_id,
@@ -422,6 +451,24 @@ def main(argv=None):
         elif args.operation == "verify-control":
             from fsf.production.control import verify_control
             result = verify_control(args.bundle)
+        elif args.operation == "advance-take":
+            from fsf.production.take_workflow import CommandRenderer, advance_take, review_take_commands, take_command
+            adapters = read_json(args.adapters)
+            plan = {**read_json(args.plan), "adapter_commands": adapters}
+            result = advance_take(
+                args.state, plan, adapter=CommandRenderer(adapters["renderer"]),
+                reviewer=lambda request: review_take_commands(adapters["reviewers"], request, plan["capabilities"]),
+                propose=lambda request: take_command(adapters["planner"], "propose", request),
+                measure=lambda candidate, brief: take_command(adapters["measure"], "measure",
+                                                              {"candidate": candidate, "brief": brief}))
+        elif args.operation == "guide-window":
+            from fsf.production.control import file_identity
+            from fsf.production.take_guidance import guide_window
+            result = guide_window(read_json(args.brief), file_identity(args.candidate)['sha256'],
+                                  read_json(args.review), read_json(args.capabilities))
+        elif args.operation == "verify-rigged-take":
+            from fsf.production.rigged_take import verify_rigged_windows
+            result = {"windows": verify_rigged_windows(read_json(args.brief), read_json(args.windows))}
         elif args.operation == "segments":
             from fsf.production.control import verify_control
             from fsf.production.segments import compile_segments

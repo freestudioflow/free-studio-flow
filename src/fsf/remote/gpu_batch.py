@@ -60,7 +60,10 @@ def verify_gpu_batch(archive, request, plan, scratch_root):
                             evidence['device'] != 'GPU' or selection != devices):
                         raise RemoteError('REMOTE_GPU_DEVICE_MISMATCH')
                     frames.extend(f['scene_frame'] for f in manifest['frame_mapping'])
-        if names != expected or sorted(frames) != list(range(request['segment']['start_frame'], request['segment']['end_frame'])):
+        from fsf.remote.model_evidence import verify_observed_frame_count
+        start, stop = request['segment']['start_frame'], request['segment']['end_frame']
+        verify_observed_frame_count(stop - start, len(frames))
+        if names != expected or sorted(frames) != list(range(start, stop)):
             raise RemoteError('REMOTE_FRAME_SEQUENCE')
         sharing=plan.get('sharing')
         for device in selected:

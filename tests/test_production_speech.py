@@ -2,6 +2,7 @@
 import copy
 from fractions import Fraction
 import hashlib
+import json
 import math
 import struct
 import wave
@@ -28,6 +29,28 @@ def transcript(value=None):
         'status':'completed','events':[{'event_id':event['event_id'],'track_id':event['track_id'],'clip_id':event['clip_id'],
             'start_sample':frame_to_sample(event['start_frame'],value['clock'],rounding='floor'),
             'end_sample':frame_to_sample(event['end_frame'],value['clock'],rounding='ceil'),'text':'one two words'}]},'transcript_digest')
+
+
+def test_speech_check_binds_wav_and_rejects_wrong_words(tmp_path, capsys):
+    from fsf.cli.production import main
+
+    wav = tmp_path/'dialogue.wav'
+    rows = transcript()
+    with wave.open(str(wav), 'wb') as audio:
+        audio.setparams((1, 2, 48000, 0, 'NONE', 'not compressed'))
+        audio.writeframes(struct.pack('<hh', 1200, -1200) * (rows['sample_count']//2))
+    rows['artifact_sha256'] = hashlib.sha256(wav.read_bytes()).hexdigest()
+    paths = {name: tmp_path/(name + '.json') for name in ('expected', 'policy', 'transcript')}
+    for name, value in (('expected', expected()), ('policy', policy()), ('transcript', seal(rows,'transcript_digest'))):
+        paths[name].write_text(json.dumps(value), encoding='utf-8')
+    args = ['speech-check', str(paths['expected']), '--policy', str(paths['policy']),
+            '--transcript', str(paths['transcript']), '--audio', str(wav)]
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)['result']['status'] == 'accepted'
+    rows['events'][0]['text'] = 'different spoken words'
+    paths['transcript'].write_text(json.dumps(seal(rows,'transcript_digest')), encoding='utf-8')
+    assert main(args) == 2
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'PRODUCTION_SPEECH_TEXT_MISMATCH'
 
 
 def report(intervals=None,total=100):

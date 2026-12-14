@@ -81,8 +81,9 @@ def reject_credential_bytes(path, values):
 
 
 class RemoteError(ValueError):
-    def __init__(self, code):
+    def __init__(self, code, *, diagnostic=None):
         self.code = code
+        self.diagnostic = diagnostic
         super().__init__(code)
 
 

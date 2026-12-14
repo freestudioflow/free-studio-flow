@@ -977,11 +977,9 @@
                           }
                         },
                         "precision": {
-                          "enum": [
-                            "float16",
-                            "bfloat16",
-                            "float32"
-                          ]
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
                         }
                       },
                       "required": [

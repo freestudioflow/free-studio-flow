@@ -3,6 +3,48 @@
 from fsf.production.contracts import ProductionError
 
 
+def visible_actor_band_coverage(image, plate, visible, *, band_count=4, tolerance=6):
+    """Measure how much of each expected visible body band was filled.
+
+    This detects a missing part after compositing. It does not identify what
+    produced a changed pixel.
+    """
+    import numpy as np
+
+    if image.shape != plate.shape or image.shape[:2] != visible.shape or image.ndim != 3:
+        raise ProductionError("CAST_BAND_CONTROL_INVALID")
+    delta = np.max(np.abs(image.astype(np.int16) - plate.astype(np.int16)), axis=2) > tolerance
+    rows = np.flatnonzero(visible.any(axis=1))
+    if not len(rows):
+        return []
+    edges = np.linspace(rows[0], rows[-1] + 1, band_count + 1, dtype=int)
+    result = []
+    for index, (start, stop) in enumerate(zip(edges[:-1], edges[1:], strict=True)):
+        mask = visible[start:stop]
+        expected = int(np.count_nonzero(mask))
+        if expected >= 16:
+            filled = int(np.count_nonzero(delta[start:stop] & mask))
+            result.append({"band": index, "expected_pixels": expected, "filled_pixels": filled})
+    return result
+
+
+def actor_patch_ranges(rows, roles, *, max_frames=16):
+    """Plan bounded actor repairs from independently reported frame defects."""
+    if max_frames < 1:
+        raise ValueError("max_frames must be positive")
+    for role in roles:
+        frames = sorted({row["frame"] for row in rows if row.get("identity") in (None, role)})
+        cursor = 0
+        while cursor < len(frames):
+            begin = frames[cursor]
+            stop = begin + 1
+            cursor += 1
+            while cursor < len(frames) and frames[cursor] == stop and stop - begin < max_frames:
+                stop += 1
+                cursor += 1
+            yield role, begin, stop
+
+
 def replace_visible_layers(baseline, donor, labels, requested_ids):
     """Replace a set of co-timed layers, preserving every pixel outside their visible masks.
 
@@ -120,7 +162,7 @@ def qualify_visible_actor(matte, target, permitted, occluder):
 
 
 def place_segmented_actor(frame, destination, box, ids, depth, actor_id, *, equipment_id,
-                          max_shift_fraction=.08):
+                          max_shift_fraction=.08, competing_boxes=None):
     """Fit a measured actor into its staged area with scene-depth occlusion."""
     import cv2
     import numpy as np
@@ -138,13 +180,23 @@ def place_segmented_actor(frame, destination, box, ids, depth, actor_id, *, equi
     scale = (yy.max() - yy.min() + 1) / (bottom - top)
     dx = (float(xx.min() + xx.max()) - (left + right)) / 2
     dy = float(yy.max() + 1) - bottom
-    if abs(dx) > width * max_shift_fraction:
+    large_shift = abs(dx) > width * max_shift_fraction
+    if large_shift and competing_boxes is None:
         raise ProductionError("CAST_ALIGNMENT_SHIFT_UNSUPPORTED")
     # Run segmentation on the raw render, before the whitebox cutout can clip limbs.
     segmentation = np.zeros((height, width), np.uint8)
     cv2.grabCut(frame, segmentation, (left, top, right-left, bottom-top),
                 np.zeros((1, 65)), np.zeros((1, 65)), 2, cv2.GC_INIT_WITH_RECT)
     source = np.isin(segmentation, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.uint8)
+    if large_shift:
+        # Pixels claimed by either detector for another subject cannot travel
+        # with this layer, even where the subject boxes only partly intersect.
+        for competing in competing_boxes:
+            x0, y0, x1, y1 = (
+                min(bound, max(0, round(value * bound)))
+                for value, bound in zip(competing, (width, height, width, height), strict=True)
+            )
+            source[y0:y1, x0:x1] = 0
     if source.sum() < .15 * (right-left) * (bottom-top):
         raise ProductionError("CAST_ALIGNMENT_SEGMENT_UNCERTAIN")
     # A truncated visible silhouette can have very different extents from the

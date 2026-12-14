@@ -54,7 +54,92 @@ def test_parent_rechecks_actual_output_sha(tmp_path):
     write_json(tmp_path/'model-receipt.json',value)
     assert verify_model_receipt(tmp_path,request,visible)==value
     (tmp_path/'result.json').write_text('modified')
-    with pytest.raises(RemoteError):verify_model_receipt(tmp_path,request,visible)
+    with pytest.raises(RemoteError) as error:
+        verify_model_receipt(tmp_path,request,visible)
+    assert error.value.diagnostic == {
+        'check': 'output_digest', 'artifact': 'result.json',
+        'expected_sha256': value['outputs']['result.json'],
+        'observed_sha256': sha(tmp_path/'result.json'), 'observed_size_bytes': 8}
+
+
+def test_weight_receipt_keeps_media_observations_out_of_inventory(tmp_path):
+    request, visible, value = case(tmp_path)
+    value['observed_files'] = {'frames': 121}
+    write_json(tmp_path/'model-receipt.json', seal(value, 'receipt_digest'))
+    with pytest.raises(RemoteError) as error:
+        verify_model_receipt(tmp_path, request, visible)
+    assert error.value.code == 'REMOTE_MODEL_EVIDENCE'
+    assert error.value.diagnostic == {
+        'check': 'weight_inventory', 'expected_count': 1, 'observed_count': 1,
+        'artifact': 'weights.safetensors', 'expected_sha256': 'b'*64, 'observed_sha256': None}
+    value['observed_files'] = {'weights.safetensors': 'b'*64, 'frames': 121}
+    write_json(tmp_path/'model-receipt.json', seal(value, 'receipt_digest'))
+    with pytest.raises(RemoteError) as error:
+        verify_model_receipt(tmp_path, request, visible)
+    assert error.value.diagnostic['unexpected_media_fields'] == ['frames']
+
+
+def test_short_frame_delivery_preserves_observed_count():
+    from fsf.remote.model_evidence import verify_observed_frame_count
+
+    verify_observed_frame_count(121, 121)
+    with pytest.raises(RemoteError) as error:
+        verify_observed_frame_count(121, 120)
+    assert error.value.code == 'REMOTE_FRAME_SEQUENCE'
+    assert error.value.diagnostic == {'check': 'frame_count', 'expected': 121, 'observed': 120}
+
+
+def test_embedded_model_precision_matches_recipe_contract():
+    import json
+    from importlib.resources import files
+    from jsonschema import Draft202012Validator
+
+    def read(name):
+        return json.loads(files('fsf.schemas').joinpath(name + '.schema.json').read_text('utf-8'))
+
+    def precision(schema):
+        for name in ('execution_requirements', 'model', 'lock', 'precision'):
+            schema = schema['properties'][name]
+        return schema
+
+    canonical = precision(read('fsf_remote_recipe_v3'))
+    for version in (3, 5):
+        embedded = read(f'fsf_remote_request_v{version}')['properties']['recipe']
+        branches = embedded.get('oneOf', [embedded])
+        model, = (branch for branch in branches if
+                  branch['properties']['schema_version'].get('const') == 'fsf_remote_recipe_v3')
+        assert precision(model) == canonical
+        assert Draft202012Validator(precision(model)).is_valid('int8_convrot')
+
+
+def test_remote_completion_waits_for_successful_fetch(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from fsf.remote import v2_dispatch
+
+    key = 'a'*64
+    request = {'request_digest': key}
+    profile = {'transport': 'local'}
+    directory = tmp_path/key
+    directory.mkdir()
+    write_json(directory/'request.json', request)
+    v2_dispatch._save(directory/'ledger.json', {
+        'request_digest': key, 'profile_digest': digest(profile), 'status': 'submitted',
+        'provider_status': 'queued', 'submitted_count': 1, 'result_digest': None, 'remote': {}})
+    monkeypatch.setattr(v2_dispatch, 'check_authorization', lambda *a, **k: request)
+    adapter = SimpleNamespace(status=lambda *a: 'completed')
+    options = dict(profile=profile, store=None, state_root=tmp_path, store_config=None, adapter=adapter)
+    assert v2_dispatch.update(key, **options)['status'] == 'remote_completed'
+
+    def failed_fetch(*args, **kwargs):
+        raise RemoteError('REMOTE_ARTIFACT_INTEGRITY')
+
+    monkeypatch.setattr(v2_dispatch, 'collect_result', failed_fetch)
+    with pytest.raises(RemoteError, match='REMOTE_ARTIFACT_INTEGRITY'):
+        v2_dispatch.update(key, action='fetch', **options)
+    assert v2_dispatch.update(key, **options)['status'] == 'remote_completed'
+    monkeypatch.setattr(v2_dispatch, 'collect_result', lambda *a, **k: {'result_digest': 'b'*64})
+    assert v2_dispatch.update(key, action='fetch', **options)['status'] == 'verified'
+    assert v2_dispatch.update(key, **options)['status'] == 'verified'
 
 
 def test_non_torch_runtime_observation_is_experimental_and_not_measured(tmp_path):

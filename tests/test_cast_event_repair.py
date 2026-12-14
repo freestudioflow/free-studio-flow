@@ -5,7 +5,7 @@ import pytest
 
 from fsf.production.cast_event_repair import REQUIRED_CONTROLS, plan_cast_events, registered_event_layers
 from fsf.production.contracts import ProductionError
-from fsf.production.review_evidence import command_reviewer, review_candidate
+from fsf.production.review_evidence import command_reviewer, parse_timed_observation, review_candidate
 
 
 def test_review_fallback_reuses_candidate_and_only_requests_unresolved_checks():
@@ -41,6 +41,15 @@ def test_command_reviewer_uses_bound_media(tmp_path):
         "print(json.dumps(r))"],media)
     result=review_candidate('candidate','contract',['audio'],{'local':adapter},monotonic()+10)
     assert result['checks']['audio']['evidence']=='Candidate opened'
+
+
+def test_timed_observations_require_visible_description_and_bound_time():
+    data = '{"status":"pass","evidence":"2.1s: Blue worker reaches the valve."}'
+    assert parse_timed_observation(data, seconds=4)["status"] == "pass"
+    assert parse_timed_observation("**FAIL:** 2.0 seconds: Valve turned the opposite way.", seconds=4)["status"] == "fail"
+    assert parse_timed_observation(data, seconds=1) is None
+    assert parse_timed_observation("PASS: 2.0s and 2.1s", seconds=4) is None
+    assert parse_timed_observation(data.replace("pass", "unknown"), seconds=4) is None
 
 
 def test_event_jobs_group_only_dependent_layers_and_bind_inputs(tmp_path):

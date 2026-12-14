@@ -51,6 +51,8 @@ def verify(outputs, request, visible, *, registry=None):
     spec = request['recipe']['execution_requirements']['model']
     entry = registry_entry(spec['verifier_id'], spec['verifier_digest'], registry=registry)
     value = read_json(safe_path(outputs, spec['receipt_path']))
+    if not isinstance(value, dict):
+        raise RemoteError('REMOTE_MODEL_EVIDENCE', diagnostic={'check': 'receipt_object'})
     if value.get('schema_version') == 'fsf_gpu_voice_receipt_v1':
         from fsf.remote.voice_receipt import verify_gpu_voice
         if value['schema_version'] not in entry['receipt_versions']:
@@ -67,10 +69,16 @@ def verify(outputs, request, visible, *, registry=None):
         return value
     fields = {'schema_version', 'request_digest', 'lock_digest', 'capability_digest', 'outputs',
               'devices', 'model_calls', 'started_ns', 'finished_ns', 'runtime_metrics', 'receipt_digest'}
-    if (set(value) != fields or value['schema_version'] not in entry['receipt_versions']
-            or seal(value, 'receipt_digest') != value or value['request_digest'] != request['request_digest']
-            or value['lock_digest'] != spec['lock_digest']):
-        raise RemoteError('REMOTE_MODEL_EVIDENCE')
+    checks = (
+        ('receipt_fields', set(value) == fields),
+        ('receipt_version', value.get('schema_version') in entry['receipt_versions']),
+        ('receipt_digest', seal(value, 'receipt_digest') == value),
+        ('request_digest', value.get('request_digest') == request['request_digest']),
+        ('lock_digest', value.get('lock_digest') == spec['lock_digest']),
+    )
+    for check, passed in checks:
+        if not passed:
+            raise RemoteError('REMOTE_MODEL_EVIDENCE', diagnostic={'check': check})
     from fsf.remote.extensions import verify_capability
     verify_capability(request['recipe'], value['capability_digest'])
     declared = {s['path'] for step in request['recipe']['steps'] for s in step['outputs']} - {spec['receipt_path']}
@@ -88,13 +96,13 @@ def verify(outputs, request, visible, *, registry=None):
     if (any(type(value[k]) is not int for k in ('model_calls', 'started_ns', 'finished_ns'))
             or value['model_calls'] < (1 if render['engine'] == 'MODEL' else 0)
             or not 0 < value['started_ns'] < value['finished_ns'] or not isinstance(value['runtime_metrics'], dict)):
-        raise RemoteError('REMOTE_MODEL_EVIDENCE')
+        raise RemoteError('REMOTE_MODEL_EVIDENCE', diagnostic={'check': 'execution_counters'})
     if render['device'] == 'gpu':
         event = value['runtime_metrics'].get('cuda_event_ms')
         peak = value['runtime_metrics'].get('peak_allocated_bytes')
         if (type(event) not in (int, float) or not math.isfinite(event) or event <= 0
                 or type(peak) is not int or peak <= 0):
-            raise RemoteError('REMOTE_MODEL_EVIDENCE')
+            raise RemoteError('REMOTE_MODEL_EVIDENCE', diagnostic={'check': 'gpu_runtime_metrics'})
     _run_verifier(entry, outputs, request, value)
     return value
 

@@ -20,7 +20,21 @@ CHUNK_BYTES = 8*1024*1024
 
 def shape(value,name):
     schema=json.loads(resources.files('fsf.schemas').joinpath(name+'.schema.json').read_text('utf-8'))
-    if not Draft202012Validator(schema).is_valid(value):raise RemoteError('REMOTE_ARTIFACT_SCHEMA')
+    validator = Draft202012Validator(schema)
+    if not validator.is_valid(value):
+        # Report schema locations and rules, without echoing submitted values.
+        error = next(validator.iter_errors(value))
+        pending = list(error.context)
+        precision_path = ('execution_requirements', 'model', 'lock', 'precision')
+        while pending:
+            leaf = pending.pop()
+            if tuple(leaf.absolute_path) in (precision_path, ('recipe', *precision_path)):
+                error = leaf
+                break
+            pending.extend(leaf.context)
+        raise RemoteError('REMOTE_ARTIFACT_SCHEMA', diagnostic={
+            'check': 'schema_validation', 'schema': name,
+            'rule': error.validator, 'schema_path': list(error.absolute_schema_path)})
     json.dumps(value,allow_nan=False)
     return value
 

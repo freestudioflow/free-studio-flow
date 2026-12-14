@@ -43,12 +43,18 @@ def verify_pcm(path, wav):
             channels, width = stream.getnchannels(), stream.getsampwidth()
             if (stream.getframerate(), channels, stream.getnframes()) != (
                     wav['sample_rate'], wav['channels'], wav['sample_count']):
-                raise RemoteError('REMOTE_VOICE_CLOCK')
+                raise RemoteError('REMOTE_VOICE_CLOCK', diagnostic={
+                    'check': 'pcm_header', 'artifact': wav['path'],
+                    'expected': {k: wav[k] for k in ('sample_rate', 'channels', 'sample_count')},
+                    'observed': {'sample_rate': stream.getframerate(), 'channels': channels,
+                                 'sample_count': stream.getnframes()}})
             decoded = 0
             while block := stream.readframes(65536):
                 decoded += len(block)
             if decoded != wav['sample_count'] * channels * width:
-                raise RemoteError('REMOTE_VOICE_CLOCK')
+                raise RemoteError('REMOTE_VOICE_CLOCK', diagnostic={
+                    'check': 'pcm_decode', 'artifact': wav['path'], 'observed_bytes': decoded,
+                    'expected_bytes': wav['sample_count'] * channels * width})
     except (EOFError, OSError, wave.Error):
         raise RemoteError('REMOTE_VOICE_CLOCK') from None
 

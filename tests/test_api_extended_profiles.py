@@ -124,6 +124,9 @@ def test_missing_credential_during_poll_preserves_known_job(api_server,tmp_path,
 @pytest.mark.parametrize('changed',['job2',None,123,{},''])
 def test_reconcile_cannot_switch_or_destroy_known_provider_identity(api_server,tmp_path,monkeypatch,changed):
     state,url=api_server;p,r=async_profile(url)
+    # Allow local ledger setup time. This test exercises returned job identity,
+    # while the deadline tests below set and assert their own timing.
+    p["timeout_seconds"] = 5
     monkeypatch.setenv('FSF_MODEL_API_KEY','synthetic-contract-credential')
     state.update(response={'job_id':'job1'},poll_response={'status':'running','job_id':'job1'})
     run_api(r,p,inputs_root=tmp_path,state_root=tmp_path,wait=False)

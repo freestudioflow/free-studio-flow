@@ -341,6 +341,11 @@ def main(argv=None):
         code="REMOTE_CANCELLED"
     except (RemoteError,EditStoreError) as exc:
         code=exc.code
+        if isinstance(exc, RemoteError) and exc.diagnostic:
+            print(json.dumps({"ok": False, "error": {"code": code,
+                "message": "Operation could not be completed", "diagnostic": exc.diagnostic},
+                **({"schema_version": "rc11_operation_envelope_v1"} if operation_envelope else {})}))
+            return 2
     except Exception:
         code="REMOTE_INVALID"
     error={"ok":False,"error":{"code":code,"message":"Operation could not be completed"}}

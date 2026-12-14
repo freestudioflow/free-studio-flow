@@ -113,6 +113,70 @@ def assess_cast_blocking(control, detections, subject_ids, *, minimum_visible_fr
     return defects
 
 
+def blocking_evidence_requests(rows, defects, *, max_anchor_distance=12):
+    """Request same-media evidence for unmeasured expected actors only."""
+    requests = []
+    for defect in defects:
+        if defect["code"] != "CAST_BLOCKING_UNMEASURED":
+            continue
+        frame, identity = defect["frame"], defect["identity"]
+        if not 0 <= frame < len(rows):
+            raise ProductionError("CAST_REPAIR_FRAME_INVALID")
+        anchors = []
+        for direction in (-1, 1):
+            for distance in range(1, max_anchor_distance + 1):
+                index = frame + direction * distance
+                if not 0 <= index < len(rows):
+                    break
+                row = rows[index]
+                if not row["defects"] and any(actor["identity"] == identity and not actor.get("association")
+                                               for actor in row["subjects"]):
+                    anchors.append(index)
+                    break
+        requests.append({**defect, "route": "collect_identity_evidence", "anchor_frames": anchors})
+    return requests
+
+
+def measure_visible_actor_pixels(video, controls, plates, subject_ids, requests):
+    """Measure the delivered pixels at each missing actor's authored visible mask."""
+    import cv2 as cv
+    import numpy as np
+    from PIL import Image
+
+    by_frame = {}
+    for request in requests:
+        by_frame.setdefault(request["frame"], []).append(request["identity"])
+    if not by_frame:
+        return []
+    results = []
+    capture = cv.VideoCapture(str(video))
+    try:
+        for index in range(max(by_frame) + 1):
+            if not capture.grab():
+                raise ProductionError("CAST_REPAIR_SOURCE_TRUNCATED")
+            if index not in by_frame:
+                continue
+            ok, frame = capture.retrieve()
+            if not ok:
+                raise ProductionError("CAST_REPAIR_SOURCE_TRUNCATED")
+            height, width = frame.shape[:2]
+            with np.load(controls[index], allow_pickle=False) as archive:
+                labels = cv.resize(archive["ids"], (width, height), interpolation=cv.INTER_NEAREST)
+            with Image.open(plates[index]) as plate:
+                expected = np.asarray(plate.convert("RGB").resize((width, height), Image.Resampling.BILINEAR))
+            changed = np.any(cv.cvtColor(frame, cv.COLOR_BGR2RGB) != expected, axis=2)
+            for identity in by_frame[index]:
+                visible = labels == subject_ids[identity]
+                pixels = int(visible.sum())
+                different = int((visible & changed).sum())
+                status = "clean_plate_only" if pixels and not different else "unknown"
+                results.append({"frame": index, "identity": identity, "visible_pixels": pixels,
+                                "different_pixels": different, "status": status})
+    finally:
+        capture.release()
+    return results
+
+
 def classify_cast_repair(rows, controls, subject_ids):
     """Separate missing identity evidence from measured blocking conflicts."""
     import numpy as np

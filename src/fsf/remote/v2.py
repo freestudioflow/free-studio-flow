@@ -533,7 +533,10 @@ def _run_worker(request,*,store,output_root,approved_recipe,local_runtime_networ
                 if not recipe['acknowledgement_output']:raise RemoteError('REMOTE_ACK_OUTPUT')
                 ack=read_json(safe_path(outputs,recipe['acknowledgement_output']))
         except KeyboardInterrupt:error='REMOTE_CANCELLED'
-        except Exception as exc:error=exc.code if isinstance(exc,RemoteError) else 'REMOTE_WORKER_FAILED'
+        except Exception as exc:
+            error=exc.code if isinstance(exc,RemoteError) else 'REMOTE_WORKER_FAILED'
+            if isinstance(exc, RemoteError) and exc.diagnostic:
+                environment['verification_failure'] = {'code': error, **exc.diagnostic}
         write_json(directory/'environment.json',environment)
         journal=seal(journal,'journal_digest');write_json(journal_path,journal)
         for artifact_id,name in (('environment','environment.json'),('child_journal','child-journal.json')):
@@ -616,6 +619,13 @@ def collect_diagnostics(request, *, store, directory):
                          'timing':report.get('timing'),
                          'stdout_tail':safe_text(report.get('stdout_tail','')),
                          'stderr_tail':safe_text(report.get('stderr_tail',''))})
+        verification = environment.get('verification_failure')
+        if verification is not None:
+            if not isinstance(verification, dict) or verification.get('code') != result['error_code']:
+                raise RemoteError('REMOTE_ENVIRONMENT_INTEGRITY')
+            safe.append({'phase': 'verify', 'safe_code': safe_text(result['error_code'], limit=128),
+                         'timing': None, 'stdout_tail': '',
+                         'stderr_tail': safe_text(json.dumps(verification, ensure_ascii=True))})
         value=seal({'schema_version':'rc11_diagnostics_collection_v1','request_digest':request['request_digest'],
                     'source_result_digest':result['result_digest'],'media_accepted':False,
                     'reports':safe},'diagnostics_digest')
