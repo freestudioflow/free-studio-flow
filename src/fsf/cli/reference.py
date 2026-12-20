@@ -25,6 +25,8 @@ def main(argv=None):
     parser.add_argument("--delivery", help="Verified post-production delivery directory")
     parser.add_argument("--expect", help="Current output digest for revision CAS")
     parser.add_argument("--window-seconds", type=int, help="Coverage core window duration, at most 100 seconds")
+    parser.add_argument("--observe-fades", action="store_true", help="Observe gradual transitions across coverage windows")
+    parser.add_argument("--observe-media", action="store_true", help="Observe timed audio and scaled visual layers in coverage windows")
     try:
         args=parser.parse_args(argv)
         if args.operation == "coverage":
@@ -36,12 +38,13 @@ def main(argv=None):
                     or args.window_seconds is not None and not 1 <= args.window_seconds <= 100):
                 raise ProductionError("REFERENCE_INVALID")
             result, reused = analyze_windows(args.source, args.out, seconds=args.seconds,
-                                             window_seconds=args.window_seconds or 100)
+                                             window_seconds=args.window_seconds or 100,
+                                             observe_fades=args.observe_fades, observe_media=args.observe_media)
             print(json.dumps({"ok": True, "coverage_digest": result["coverage_digest"],
                               "windows": len(result["observations"]), "reused": reused,
                               "coverage": result["coverage"]}))
             return 0
-        if args.window_seconds is not None:
+        if args.window_seconds is not None or args.observe_fades or args.observe_media:
             raise ProductionError("REFERENCE_INVALID")
         if args.operation == "compare":
             from fsf.production.reference_compare import attach_sheet, compare

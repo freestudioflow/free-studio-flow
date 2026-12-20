@@ -152,6 +152,22 @@ def test_versioned_layers_and_reference_comparison(bundle, tmp_path):
     assert report["matches"][0]["duration_ratio"] == [16, 1]
     assert report["metric_geometry"]["status"] == "unknown"
 
+    excerpt = write(tmp_path / "excerpt.json", [
+        {"reference_shot": "shot-1", "clip_id": "C01", "reference_range": [1, 2]},
+    ])
+    output = tmp_path / "comparison-excerpt.json"
+    cli("reference", "compare", reference, "--edit", edit_file, "--spec", excerpt, "--out", output)
+    match = json.loads(output.read_text())["matches"][0]
+    assert match["reference_frame_range"] == [1, 2]
+    assert match["duration_ratio"] == [24, 1]
+    invalid = write(tmp_path / "outside.json", [
+        {"reference_shot": "shot-1", "clip_id": "C01", "reference_range": [1, 3]},
+    ])
+    failure = cli("reference", "compare", reference, "--edit", edit_file, "--spec", invalid,
+                  "--out", tmp_path / "outside-result.json", check=False)
+    assert json.loads(failure.stdout)["error"]["code"] == "REFERENCE_COMPARE_TIMING_UNKNOWN"
+
+
 
 def test_cli_three_edits_preview_resume_and_revocation(bundle, tmp_path):
     root, edit, configs = bundle
@@ -181,10 +197,14 @@ def test_cli_three_edits_preview_resume_and_revocation(bundle, tmp_path):
         assert result["success"], result
         assert result["generation_dispatches"] == {"process": 0, "api": 0, "handoff": 0}
         assert result["post_transform_dispatches"] == 3
-        assert result["media_process_counts"]["ffmpeg_calls"] >= 5
+        assert result["media_process_counts"]["ffmpeg_calls"] == (5, 3, 2)[cycle]
         folder = tmp_path / "post" / result["artifact_directory"]
         assert verify_post_receipt(folder)
         assert (folder / "captions.srt").is_file()
+        segments = json.loads((folder / "video_segments.json").read_bytes())["segments"]
+        assert [row["clip_id"] for row in segments if not row["reused"]] == (
+            ["C01", "C02", "C03"], ["C02"], []
+        )[cycle]
         prior_bundles.append((folder, file_sha(folder / "movie.mp4")))
         again = json.loads(cli("execute", plan_file, "--out", tmp_path / "post", "--source-executions", config_file).stdout)
         assert again["completed_count"] == 0 and again["reused_count"] == 4, again
@@ -574,3 +594,25 @@ def test_successful_ffmpeg_with_missing_glyph_or_font_is_rejected(monkeypatch, m
     monkeypatch.setattr(renderer, "run_safe_subprocess", lambda *a, **k: SimpleNamespace(returncode=0, stderr=message, stdout=""))
     with pytest.raises(PostError, match="POST_SUBTITLE_FONT"):
         renderer.run_ffmpeg(["-version"], None)
+
+
+def test_corrupt_segment_cache_self_heals(tmp_path, monkeypatch):
+    from fsf.runtime import post_render
+
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    destination = tmp_path / "clip.mp4"
+    calls = []
+
+    def render(arguments, cwd):
+        calls.append(arguments)
+        arguments[-1].write_bytes(b"rendered segment")
+
+    monkeypatch.setattr(post_render, "run_ffmpeg", render)
+    key = "a" * 64
+    original, reused = post_render._render_segment([], destination, cache, key)
+    assert not reused
+    (cache / key / "clip.mp4").write_bytes(b"damaged")
+    assert post_render._render_segment([], destination, cache, key) == (original, False)
+    assert post_render._render_segment([], destination, cache, key) == (original, True)
+    assert len(calls) == 2

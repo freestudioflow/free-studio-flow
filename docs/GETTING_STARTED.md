@@ -151,3 +151,28 @@ invalidation. Real jobs require an authorized human reviewer.
 | `fsf flows` / `fsf flow run --shape` | Contract / shape tested | Transports write `.shape.bin` stubs, not live inference |
 | Private Kaggle CPU & live gate (`live-check`) | Interface & CPU tested | GPU submit opt-in (`FSF_KAGGLE_SUBMIT=1`); Secrets auto-mount & >64 MiB GPU limits pending |
 | Neural long takes, L40S/B300 hardware, formal 120m A/V, human perceptual QC | Pending | Not certified by synthetic demo or technical conformance |
+
+### Agent entry point
+
+The repository provides an [FSF skill](../skills/fsf/SKILL.md). Register it
+through the host's skill discovery mechanism. In an isolated Python
+environment, install the latest compatible published version:
+
+```bash
+python -m pip install --upgrade --pre free-studio-flow
+fsf --version
+```
+
+For candidate review, install the exact wheel listed in the review manifest
+after checking its SHA-256. Confirm the installed version against that manifest.
+For released versions without the agent entry point, use the
+[local demo in the README](../README.md#try-a-video-locally). Otherwise run
+`fsf agent capabilities`, `fsf agent doctor`, and
+`fsf agent first-run --out <job-dir>`. These commands return versioned JSON.
+The first run emits a synthetic MP4, a technical-conformance score, and receipts
+without a model, credentials, GPU, or paid allocation. Provider configuration
+and weights are verified separately for production jobs.
+
+If doctor reports missing FFmpeg, add installed media tools to PATH or run
+`fsf agent doctor --bootstrap-media` to allow a bounded download. The equivalent
+option on first-run performs setup and renders the example in that command.

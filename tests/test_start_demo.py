@@ -156,3 +156,56 @@ def test_demo_handoff_closed_synthetic_cycle_and_verify_dir_hint(tmp_path, capsy
 
     assert main(["verify", str(out)]) == 2
     assert "Use --job" in capsys.readouterr().err
+
+
+def test_agent_first_run_and_bad_arguments(tmp_path, capsys):
+    target = tmp_path / "agent-job"
+    assert main(["agent", "capabilities"]) == 0
+    capabilities = json.loads(capsys.readouterr().out)
+    assert capabilities["first_run_policy"]["paid_dispatches"] == 0
+    workflows = capabilities["workflows"]
+    assert set(workflows) == {"video_production_and_editing", "direction_and_previsualization",
+                              "remote_dispatch", "production_quality_review", "pdx_local_ai",
+                              "reference_remake", "first_person_view_conversion"}
+    assert workflows["remote_dispatch"]["operations"] == [
+        "prepare-v2", "preflight-v2", "dispatch-v2", "status-v2", "fetch-v2",
+    ]
+    assert workflows["remote_dispatch"]["resume_evidence"]["submission_counter"] == "submitted_count"
+    assert workflows["pdx_local_ai"]["access_evidence"]["unauthorized_source"] == "PERMISSION_DENIED"
+    assert workflows["pdx_local_ai"]["access_evidence"]["unauthorized_recall_hits"] == 0
+    from fsf.cli.main import build_parser
+    assert "reference" in build_parser().format_help()
+
+    assert main(["agent", "doctor"]) == 0
+    assert json.loads(capsys.readouterr().out)["doctor"]["first_run_ready"]
+    assert main(["agent", "first-run", "--out", str(target)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["ok"] and result["elapsed_seconds"] < 300
+    assert result["score"] == {"scope": "technical_conformance", "passed": 1,
+                               "total": 1, "content_quality": "not_evaluated"}
+    assert (target / "demo-result.json").is_file()
+    assert (target / "assembly_receipt.json").is_file()
+    assert main(["agent", "first-run", "--bad-option"]) == 2
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["code"] == "AGENT_ARGUMENT_INVALID" and error["next_steps"]
+    assert error["retry"] == "after_following_next_steps"
+
+
+def test_agent_media_setup_is_explicit(monkeypatch, capsys):
+    from fsf.cli import agent
+    from fsf.conformance import media
+
+    monkeypatch.setattr(agent, "_doctor", lambda: {"first_run_ready": False})
+    calls = []
+
+    def unavailable(*, timeout_seconds):
+        calls.append(timeout_seconds)
+        return None, None
+
+    monkeypatch.setattr(media, "ensure_media_tools_on_path", unavailable)
+    assert main(["agent", "doctor"]) == 1
+    assert calls == []
+    capsys.readouterr()
+    assert main(["agent", "doctor", "--bootstrap-media"]) == 1
+    assert calls == [90]
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "AGENT_MEDIA_BOOTSTRAP_FAILED"

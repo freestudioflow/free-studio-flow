@@ -40,6 +40,21 @@ def main(argv=None):
     rigged = commands.add_parser("verify-rigged-take", help="Verify rendered rig contact, occlusion and window continuity")
     rigged.add_argument("brief")
     rigged.add_argument("windows")
+    viewpoint_plan = commands.add_parser("viewpoint-plan", help="Bind a first-person viewpoint brief and a compatible adapter")
+    for name in ("brief", "adapter", "source"):
+        viewpoint_plan.add_argument(name)
+    viewpoint_verify = commands.add_parser("viewpoint-verify", help="Verify a first-person viewpoint receipt and technical delivery")
+    for name in ("plan", "receipt", "output"):
+        viewpoint_verify.add_argument(name)
+    viewpoint_remux = commands.add_parser("viewpoint-remux", help="Repair a viewpoint MP4 container clock without re-encoding")
+    for name in ("plan", "receipt", "source", "output"):
+        viewpoint_remux.add_argument(name)
+    masked = commands.add_parser("repair-masked-video", help="Apply bounded lossless repair from a registered donor")
+    for name in ("brief", "review", "specification", "mask_root", "candidate", "donor", "output"):
+        masked.add_argument(name)
+    temporal = commands.add_parser("repair-temporal-video", help="Detect and repair registered fixed-view regions from the candidate itself")
+    for name in ("brief", "profile", "mask_root", "candidate", "directory"):
+        temporal.add_argument(name)
     guidance = commands.add_parser("guide-window", help="Route bound review evidence to recheck, repair or acceptance")
     for name in ("brief", "candidate", "review", "capabilities"):
         guidance.add_argument(name)
@@ -461,6 +476,28 @@ def main(argv=None):
                 propose=lambda request: take_command(adapters["planner"], "propose", request),
                 measure=lambda candidate, brief: take_command(adapters["measure"], "measure",
                                                               {"candidate": candidate, "brief": brief}))
+        elif args.operation == "viewpoint-plan":
+            from fsf.production.viewpoint import plan
+
+            result = plan(read_json(args.brief), read_json(args.adapter), args.source)
+        elif args.operation == "viewpoint-verify":
+            from fsf.production.viewpoint import verify
+
+            result = verify(read_json(args.plan), read_json(args.receipt), args.output)
+        elif args.operation == "viewpoint-remux":
+            from fsf.production.viewpoint import remux
+
+            result = remux(read_json(args.plan), read_json(args.receipt), args.source, args.output)
+        elif args.operation == "repair-masked-video":
+            from fsf.production.masked_repair import repair_video
+
+            result = repair_video(read_json(args.brief), read_json(args.review), read_json(args.specification),
+                                  args.mask_root, args.candidate, None if args.donor == "-" else args.donor, args.output)
+        elif args.operation == "repair-temporal-video":
+            from fsf.production.temporal_repair import temporal_repair
+
+            result = temporal_repair(read_json(args.brief), read_json(args.profile), args.mask_root,
+                                     args.candidate, args.directory)
         elif args.operation == "guide-window":
             from fsf.production.control import file_identity
             from fsf.production.take_guidance import guide_window

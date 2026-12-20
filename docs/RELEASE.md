@@ -5,12 +5,34 @@ Releases are the approval boundary; PyPI receives the already-approved wheel
 and source archive unchanged through Trusted Publishing. There is no
 long-lived PyPI token.
 
-The current published pre-release is **`0.1.0rc17`**, available on PyPI.
+The [PyPI project page](https://pypi.org/project/free-studio-flow/) lists published versions.
 Existing PyPI versions are immutable and must not be rebuilt or re-uploaded.
 Runtime pins
 remain `prodocux==0.3.0rc7`, `pdx-artifact-engine==0.3.0a8`, and
 `pdx-adapter-media==0.2.0a3`. Do not publish a stable `0.1.0` until those
 pins leave rc/a.
+
+## Release notes (0.1.0rc18 candidate)
+
+The candidate review bundle lists the wheel and sdist sizes and SHA-256
+digests alongside the artifacts. The final release publishes its own artifact
+manifest after rebuilding from the approved commit.
+
+- Reference video analysis adds resumable window observations for fades, audio
+  and layers. Post-production can reuse unchanged rendered segments across
+  edit revisions. Local multi-shot replay covers technical conformance.
+- First-person view conversion adds adapter-neutral planning and delivery
+  verification. Masked repair preserves protected pixels and checks decoded
+  seams. Viewpoint evidence covers technical delivery. The Wan sample still
+  has unresolved visual defects.
+- Agent onboarding adds a workflow index, doctor, a synthetic local first run
+  and structured errors. Four model services exercised five local workflows
+  each with a supplied tool catalog.
+- The PDX Local AI example verifies citations and access denial through a
+  pending human review. Publication and later recall need operator approval.
+- Kaggle, RunPod and AWS EC2 have starter routes and offline static evidence.
+  Live platform runs, the continuous-shot matrix and the feature-length run
+  are scheduled for RC19.
 
 ## Release notes (0.1.0rc17)
 
@@ -468,9 +490,7 @@ For each release, the operator live gate must pass on the release source
 before creating its tag or GitHub Release. A separate manual workflow dispatch
 uploads the approved distributions to PyPI after environment approval.
 
-After PyPI exposes the version through its JSON API, update the verified-release
-block locally, review the change, and commit it with the configured project identity:
-
-```powershell
-.\.venv\Scripts\python.exe scripts\update_readme_after_publish.py --version <version> --tag <tag> --commit <release-commit>
-```
+After PyPI exposes the version through its JSON API, verify the published
+artifacts against the approved digests. The installation guide selects the
+latest compatible published version. Store exact version, tag, commit and
+artifact digests in the release record.

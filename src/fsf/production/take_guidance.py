@@ -1,5 +1,7 @@
 """Route independently observed window evidence under a frozen brief."""
 
+import math
+
 from fsf.production.contracts import ProductionError, digest
 from fsf.production.repair_scope import RepairScopePolicy, scope_allowed_tools
 
@@ -19,6 +21,12 @@ def validate_guidance_brief(brief, capabilities):
                 or not isinstance(obligation.get("target"), str) or not obligation["target"]
                 or not _valid_interval(obligation.get("range"), count)):
             raise ProductionError("TAKE_GUIDANCE_CHECKS")
+        if "bounds" in obligation:
+            bounds = obligation["bounds"]
+            if (not isinstance(bounds, dict) or set(bounds) != {"min", "max"}
+                    or not all(_finite_number(value) for value in bounds.values())
+                    or bounds["min"] > bounds["max"]):
+                raise ProductionError("TAKE_GUIDANCE_CHECKS")
     for exception in brief.get("exceptions", ()):
         if (not isinstance(exception, dict) or set(exception) != {"check", "target", "range", "change"}
                 or not isinstance(exception["check"], str) or exception["check"] not in obligations
@@ -30,6 +38,30 @@ def validate_guidance_brief(brief, capabilities):
         if (exception["target"] != obligation["target"]
                 or not obligation["range"][0] <= first < stop <= obligation["range"][1]):
             raise ProductionError("TAKE_GUIDANCE_EXCEPTION")
+
+
+def _finite_number(value):
+    return type(value) in (int, float) and (type(value) is int or math.isfinite(value))
+
+
+def _measured_failures(row, obligation):
+    start, stop = obligation["range"]
+    observations = row.get("observations")
+    if row.get("target") != obligation["target"] or not isinstance(observations, list):
+        return None
+    frames = {}
+    for item in observations:
+        if not isinstance(item, dict) or set(item) != {"frame", "value"}:
+            return None
+        frame, value = item["frame"], item["value"]
+        if (type(frame) is not int or not start <= frame < stop or frame in frames
+                or not _finite_number(value)):
+            return None
+        frames[frame] = value
+    if len(frames) != stop - start:
+        return None
+    bounds = obligation["bounds"]
+    return [frame for frame, value in frames.items() if not bounds["min"] <= value <= bounds["max"]]
 
 
 def _valid_interval(span, count):
@@ -63,15 +95,22 @@ def guide_window(brief, candidate_sha256, report, capabilities):
         if not isinstance(row, dict) or not isinstance(row.get("evidence"), str) or not row["evidence"].strip():
             unresolved.append(check)
             continue
-        if row.get("status") == "pass":
+        if "bounds" in obligation:
+            frames = _measured_failures(row, obligation)
+        elif row.get("status") == "pass":
+            frames = []
+        else:
+            frames = row.get("frames")
+            if (row.get("status") != "fail" or row.get("target") != target
+                    or not isinstance(frames, list) or not frames
+                    or any(type(frame) is not int or not first <= frame < stop for frame in frames)):
+                frames = None
+        if frames is None:
+            unresolved.append(check)
+            continue
+        if not frames:
             if obligation.get("protect") is True:
                 protected.append({"check": check, "target": target, "range": [first, stop]})
-            continue
-        frames = row.get("frames")
-        if (row.get("status") != "fail" or row.get("target") != target
-                or not isinstance(frames, list) or not frames
-                or any(type(frame) is not int or not first <= frame < stop for frame in frames)):
-            unresolved.append(check)
             continue
         for frame in sorted(set(frames)):
             observed = row.get("observed_change")

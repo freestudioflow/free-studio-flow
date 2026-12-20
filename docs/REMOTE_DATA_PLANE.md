@@ -550,3 +550,41 @@ Voice receipts attest to the verified artifact and technical checks. For
 dialogue delivery, run `production speech-recognize` with an authorized ASR
 adapter and then `production speech-check --audio` against the actual WAV,
 the expected events, and the transcript. Listening review remains separate.
+
+## Platform starter routes
+
+| Destination | Starting profile | What to check before enabling it |
+| --- | --- | --- |
+| Kaggle | `kaggle.profile.json` | Use a private destination, authorized Kaggle credentials and the approved CPU or GPU recipe. The native route requires bounded inputs. |
+| Existing RunPod Pod | `ssh.profile.json` | Use the Pod's approved SSH endpoint, pinned host key and worker directory. |
+| Existing AWS EC2 instance | `ssh.profile.json` | Use the instance's approved SSH endpoint and worker directory. Configure the object store separately if using versioned S3. |
+
+Create an empty `config` directory, then run `fsf remote templates --out config`.
+This exports disabled V1 starter profiles. To prepare a V2 request, configure
+the approved recipe digests, store binding, GPU limits, group limits and
+allocation in a V2 profile for the target environment.
+Review the profile, recipe, input references, wheel and allocation before
+enabling dispatch. Use placeholders in shared profiles. The following commands
+assume those files have been prepared with a V2 profile and store binding.
+For a CPU-only Kaggle V2 profile, set `settings.accelerator` to `"none"`.
+Replace the names before use.
+
+```bash
+fsf remote prepare-v2 definition.json --recipe recipe.json --profile profile.json --store store.json --inputs inputs.json --wheel wheel-ref.json --segment segment.json --out request.json
+fsf remote preflight-v2 request.json --profile profile.json --store store.json
+```
+
+Stop after preparation and preflight to check the route without dispatching a job. On an
+approved run, use a dedicated state directory and keep the sealed request:
+
+```bash
+fsf remote dispatch-v2 request.json --profile profile.json --store store.json --state state
+fsf remote status-v2 REQUEST_DIGEST --profile profile.json --store store.json --state state
+fsf remote fetch-v2 REQUEST_DIGEST --profile profile.json --store store.json --state state
+```
+
+Resume with the same request digest and state directory. Keep the before and
+after status records and confirm that `submitted_count` did not increase.
+A provider completion only advances to `verified` after collection verifies
+the result. These starter routes describe configuration and receipts. Full
+platform verification is a separate gate.

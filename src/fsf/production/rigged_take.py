@@ -175,3 +175,100 @@ def _boundary_rgb_error(previous, current, buffer, *, roles, bottom_up):
     except (OSError, KeyError) as exc:
         raise ProductionError("RIGGED_BOUNDARY_APPEARANCE_UNREADABLE") from exc
     return error / 255.
+
+
+def verify_actuated_contact(brief, evidence_path):
+    """Verify a sampled fingertip trajectory and device travel in world units."""
+    import json
+
+    path = Path(evidence_path)
+    identity = file_identity(path)
+    with path.open(encoding="utf-8-sig") as stream:
+        evidence = json.load(stream)
+    if identity != file_identity(path):
+        raise ProductionError("RIGGED_CONTACT_CHANGED")
+    start, stop = brief["contact_range"]
+    count = brief["frames"]
+    release = brief["release_frame"]
+    tolerance = brief["tolerance_m"]
+    travel = brief["minimum_travel_m"]
+    if (type(count) is not int or not 0 <= start < stop <= release < count
+            or any(not isfinite(x) or x <= 0 for x in (tolerance, travel))
+            or len(evidence["rows"]) != count):
+        raise ProductionError("RIGGED_CONTACT_BRIEF_INVALID")
+    measured = []
+    for index, row in enumerate(evidence["rows"]):
+        displacement = row["device_travel_m"]
+        if row["frame"] != index or not isfinite(displacement) or displacement < -tolerance:
+            raise ProductionError("RIGGED_CONTACT_SAMPLE_INVALID")
+        tip, surface = row["tip_point_m"], row["surface_point_m"]
+        if len(surface) != 3 or not all(isfinite(x) for x in surface):
+            raise ProductionError("RIGGED_CONTACT_SAMPLE_INVALID")
+        if tip is not None and (len(tip) != 3 or not all(isfinite(x) for x in tip)):
+            raise ProductionError("RIGGED_CONTACT_SAMPLE_INVALID")
+        if start <= index < stop:
+            if tip is None or dist(tip, surface) > tolerance or tip[2] < surface[2] - tolerance:
+                raise ProductionError("RIGGED_FINGERTIP_CONTACT_INVALID")
+        elif displacement > tolerance:
+            raise ProductionError("RIGGED_UNAUTHORISED_ACTUATION")
+        if index == release and (tip is None or tip[2] - surface[2] <= tolerance):
+            raise ProductionError("RIGGED_CONTACT_RELEASE_INVALID")
+        measured.append({"frame": index, "gap_m": dist(tip, surface) if tip is not None else None,
+                         "device_travel_m": displacement})
+    peak = max(measured[i]["device_travel_m"] for i in range(start, stop))
+    if peak + tolerance < travel or measured[release]["device_travel_m"] > tolerance:
+        raise ProductionError("RIGGED_ACTUATION_TRAVEL_INVALID")
+    return {"brief_sha256": digest(brief), "evidence": identity, "scope": "evaluated_geometry",
+            "peak_travel_m": peak, "frames": measured}
+
+
+def projected_attachment_pixels(feature_mask, parent_mask):
+    """Count neighboring pixels belonging to an independently measured parent."""
+    from PIL import ImageChops, ImageFilter
+
+    if feature_mask.mode != "L" or parent_mask.mode != "L" or feature_mask.size != parent_mask.size:
+        raise ProductionError("RIGGED_CONTACT_PROJECTION_INVALID")
+    margin = ImageChops.subtract(feature_mask.filter(ImageFilter.MaxFilter(3)), feature_mask)
+    return ImageChops.multiply(margin, parent_mask).histogram()[255]
+
+def verify_projected_contact(brief, evidence_path, frames):
+    """Bind each verified contact sample to pixels of its evaluated render."""
+    from PIL import Image, ImageChops
+
+    geometry = verify_actuated_contact(brief, evidence_path)
+    start, stop = brief["contact_range"]
+    if [item["frame"] for item in frames] != list(range(start, stop)):
+        raise ProductionError("RIGGED_CONTACT_PROJECTION_RANGE")
+    observations = []
+    for item in frames:
+        paths = [Path(item[key]) for key in ("decoded_frame", "render_frame", "visible_mask")]
+        identities = [file_identity(path) for path in paths]
+        if identities[1:] != [item["render_identity"], item["mask_identity"]]:
+            raise ProductionError("RIGGED_CONTACT_PROJECTION_CHANGED")
+        with Image.open(paths[0]) as decoded, Image.open(paths[1]) as render, Image.open(paths[2]) as mask:
+            if decoded.size != render.size or decoded.size != mask.size or mask.mode != "L":
+                raise ProductionError("RIGGED_CONTACT_PROJECTION_INVALID")
+            histogram = mask.histogram()
+            if sum(histogram[1:255]) or histogram[255] < 1:
+                raise ProductionError("RIGGED_CONTACT_NOT_VISIBLE")
+            attachment = None
+            if "parent_mask" in item:
+                parent = Path(item["parent_mask"])
+                expected = item["parent_identity"]
+                if file_identity(parent) != expected:
+                    raise ProductionError("RIGGED_CONTACT_PROJECTION_CHANGED")
+                with Image.open(parent) as parent_mask:
+                    attachment = projected_attachment_pixels(mask, parent_mask)
+                if file_identity(parent) != expected:
+                    raise ProductionError("RIGGED_CONTACT_PROJECTION_CHANGED")
+                if not attachment:
+                    raise ProductionError("RIGGED_CONTACT_PROJECTION_DETACHED")
+            difference = ImageChops.difference(decoded.convert("RGB"), render.convert("RGB"))
+            if any(ImageChops.multiply(channel, mask).getbbox() for channel in difference.split()):
+                raise ProductionError("RIGGED_CONTACT_PROJECTION_MISMATCH")
+        if identities != [file_identity(path) for path in paths]:
+            raise ProductionError("RIGGED_CONTACT_PROJECTION_CHANGED")
+        observations.append({"frame": item["frame"], "pixels": histogram[255], "decoded": identities[0],
+                             "render": identities[1], "mask": identities[2],
+                             **({"parent": expected, "attachment_pixels": attachment} if attachment is not None else {})})
+    return {"geometry": geometry, "projected_frames": observations}

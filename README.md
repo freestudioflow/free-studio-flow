@@ -3,6 +3,23 @@
 Free Studio Flow (FSF) turns a Word shot list into a production plan, tracks
 generation and review, and assembles and verifies the finished video.
 
+## Choose a workflow
+
+| I want to | Start here |
+| --- | --- |
+| Make a short video or edit existing clips | Run the local demo below, then use a [shot list](docs/GETTING_STARTED.md) or a [versioned edit](docs/EDIT_AND_POST.md). |
+| Direct and preview a scene | Use the [director and Blender workflow](docs/BLENDER.md) for scene assets, blocking, camera motion, and control previews. |
+| Dispatch, track and resume work | Use [private Kaggle or an existing SSH worker](docs/REMOTE_DATA_PLANE.md#platform-starter-routes), including RunPod Pods and AWS EC2. |
+| Check generated shots during production | Attach media evidence and use the [review gate](docs/CONSISTENCY_REVIEW.md). Model observations come from configured review adapters. |
+| Analyze a reference video and prepare a remake | Use local CPU analysis for shot timing and editable plans. Compare the result to the source and reuse unchanged edits. |
+| Plan a first-person viewpoint conversion | Use local planning and control previews. A compatible adapter renders generated footage. Timing and occlusion evidence accompany verification. |
+| Use approved knowledge in a production brief | Connect [PDX Local AI](https://github.com/prodocux/pdx-local-ai) for governed citations and memory. Keep FSF receipts with the linked work. |
+
+The workflow table describes this source checkout. Check the installed version
+and use the [agent routes](docs/GETTING_STARTED.md#agent-entry-point) to discover
+available commands. To try features awaiting publication, install the reviewed
+candidate wheel.
+
 ## Try a video locally
 
 Use Python 3.11+ and put `ffmpeg` and `ffprobe` on your PATH. From a source
@@ -13,7 +30,7 @@ synthetic demo needs no account, API key, or GPU.
 
 ```powershell
 python -m venv .venv
-.venv/Scripts/python -m pip install "free-studio-flow==0.1.0rc17"
+.venv/Scripts/python -m pip install --upgrade --pre free-studio-flow
 .venv/Scripts/python -m fsf.cli --version
 .venv/Scripts/python -m fsf.cli demo --out demo-output
 ```
@@ -22,15 +39,31 @@ python -m venv .venv
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install "free-studio-flow==0.1.0rc17"
+.venv/bin/python -m pip install --upgrade --pre free-studio-flow
 .venv/bin/python -m fsf.cli --version
 .venv/bin/python -m fsf.cli demo --out demo-output
 ```
 
-Expect `--version` to print `fsf 0.1.0rc17`. Open
+Record the installed version from `--version`. Open
 `demo-output/assembled_timeline.mp4` in your video player. An agent should give
 the user the full path so they can play it. Expect a four-second, silent clip
 with moving test patterns.
+
+### Try the agent entry point
+
+In the environment where you installed FSF, run:
+
+```bash
+fsf agent capabilities
+fsf agent doctor
+fsf agent first-run --out agent-demo
+```
+
+Use the `start_argv` entries in the capabilities JSON to select a workflow.
+The first run creates a playable synthetic clip and verification receipts.
+If your published version lacks `fsf agent`, use the local demo above.
+To review an unpublished candidate, install the exact wheel from the review
+bundle after checking it against the accompanying SHA-256 manifest.
 
 Verify the clip against the job's recorded contract. A successful result reports
 `evaluation_status: "conforms"`.
@@ -99,20 +132,12 @@ The demo does not download them.
 
 ## Installation and releases
 
-The PyPI install below selects the latest verified release. For RC17 changes,
-artifact digests, and accepted limits, see [release notes](docs/RELEASE.md#release-notes-010rc17).
-
-<!-- pypi-release-status:start -->
-Source version in this branch: **`0.1.0rc17`**.
-
-Latest verified PyPI release: **[`0.1.0rc17`](https://pypi.org/project/free-studio-flow/0.1.0rc17/)**,
-published from tag **[`v0.1.0rc17`](https://github.com/freestudioflow/free-studio-flow/releases/tag/v0.1.0rc17)**
-at commit `40e79f694497213b2ffada8271437ac9bb08708d`.
-
-```powershell
-python -m pip install "free-studio-flow==0.1.0rc17"
-```
-<!-- pypi-release-status:end -->
+The quickstart installs the latest compatible version on
+[PyPI](https://pypi.org/project/free-studio-flow/), including pre-releases.
+Use the exact version and artifact SHA-256 from the
+[release notes](docs/RELEASE.md) or
+[GitHub Releases](https://github.com/freestudioflow/free-studio-flow/releases)
+when reproducing a run or reviewing a candidate.
 
 For editable contributor installs from a source checkout (Unix: `.venv/bin/python`;
 do not activate the venv and rely on a bare `python` or `fsf` from PATH):

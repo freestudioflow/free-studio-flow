@@ -45,12 +45,11 @@ def test_package_version_matches_runtime() -> None:
     assert __version__ == project["version"]
 
 
-def test_readme_release_status_matches_source_version() -> None:
+def test_install_docs_follow_published_versions() -> None:
     completed = subprocess.run(
         [
             sys.executable,
-            str(ROOT / "scripts" / "update_readme_after_publish.py"),
-            "--check-source-version",
+            str(ROOT / "scripts" / "check_install_docs.py"),
         ],
         cwd=ROOT,
         capture_output=True,

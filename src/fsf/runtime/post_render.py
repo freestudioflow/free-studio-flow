@@ -2,11 +2,17 @@
 from fractions import Fraction
 from contextvars import ContextVar
 from pathlib import Path
+import os
+import shutil
+from tempfile import TemporaryDirectory
 
 from fsf.assembly.fast_assembly import require_ffmpeg
+from fsf.conformance.digest import canonical_contract_digest as digest
+from fsf.core.asset_library import _no_links
+from fsf.core.edit_store import EditStoreError, edit_lock, read_json
 from fsf.core.editing import inspect_edit
 from fsf.executors.subprocess_safety import run_safe_subprocess
-from fsf.runtime.post_sources import PostError
+from fsf.runtime.post_sources import PostError, file_sha, safe_file
 
 FFMPEG_CALLS = ContextVar("post_ffmpeg_calls", default=None)
 
@@ -51,7 +57,39 @@ def _stamp(frame, clock):
     return f"{hours:02}:{minute:02}:{sec:02},{milli:03}"
 
 
-def render(edit, settings, sources, folder, *, preview_range=None):
+def _render_segment(args, destination, cache, key):
+    entry = cache / key
+    with edit_lock(entry.with_suffix(".json")):
+        try:
+            video = safe_file(entry, "clip.mp4")
+            recorded = read_json(safe_file(entry, "identity.json"))
+            if recorded == {"sha256": file_sha(video)}:
+                shutil.copyfile(video, destination)
+                if file_sha(destination) == recorded["sha256"]:
+                    return recorded["sha256"], True
+        except (OSError, PostError, EditStoreError, ValueError):
+            pass
+        run_ffmpeg([*args, destination], destination.parent)
+        actual = file_sha(destination)
+        with TemporaryDirectory(prefix=".clip-", dir=cache) as temporary:
+            stage = Path(temporary) / "entry"
+            stage.mkdir()
+            shutil.copyfile(destination, stage / "clip.mp4")
+            (stage / "identity.json").write_text(f'{{"sha256":"{actual}"}}', encoding="ascii")
+            if not entry.exists() and not entry.is_symlink():
+                stage.rename(entry)
+            elif entry.is_dir():
+                try:
+                    _no_links(entry)
+                    os.replace(stage / "clip.mp4", entry / "clip.mp4")
+                    os.replace(stage / "identity.json", entry / "identity.json")
+                except (OSError, ValueError):
+                    # The rendered destination can still be used for this delivery.
+                    pass
+        return actual, False
+
+
+def render(edit, settings, sources, folder, *, preview_range=None, segment_cache=None, segment_receipts=None):
     folder.mkdir(parents=True, exist_ok=True)
     clock = edit["clock_rate"]
     fps = Fraction(clock["num"], clock["den"])
@@ -69,6 +107,9 @@ def render(edit, settings, sources, folder, *, preview_range=None):
     has_audio = lambda source_id: any(s.get("codec_type") == "audio" for s in sources[source_id]["raw"].get("streams", []))
     audio = settings["audio"] != "strip" and (settings["audio"] == "require" or any(has_audio(c["source_id"]) for c in clips))
     segments, frame_counts = [], []
+    if segment_cache is not None:
+        encoder_sha = file_sha(Path(require_ffmpeg()).resolve())
+        source_hashes = {str(source["path"]): source["binding"]["sha256"] for source in sources.values()}
     layers = sorted(edit.get("video_layers", []), key=lambda layer: (layer["z"], layer["layer_id"]))
     for index, clip in enumerate(clips):
         source = sources[clip["source_id"]]
@@ -117,8 +158,14 @@ def render(edit, settings, sources, folder, *, preview_range=None):
             args += ["-map", "0:a:0" if present else "1:a:0", "-af", f"atrim=start={start_seconds:.9f}:end={start_seconds + duration:.9f},asetpts=PTS-STARTPTS,apad=whole_dur={duration:.9f}", "-ar", "48000", "-ac", "2", "-c:a", "aac"]
         else:
             args += ["-an"]
-        args += [destination]
-        run_ffmpeg(args, folder)
+        if segment_cache is None:
+            run_ffmpeg([*args, destination], folder)
+        else:
+            key = digest({"version": 1, "encoder_sha256": encoder_sha,
+                          "arguments": [source_hashes.get(str(arg), str(arg)) for arg in args]})
+            output_sha, reused = _render_segment(args, destination, segment_cache, key)
+            segment_receipts.append({"clip_id": clip["clip_id"], "render_digest": key,
+                                     "output_sha256": output_sha, "reused": reused})
         segments.append(destination)
         frame_counts.append(count)
     captions = None

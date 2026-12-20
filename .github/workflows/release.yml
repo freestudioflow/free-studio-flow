@@ -45,7 +45,7 @@ jobs:
           cd release-source
           python -m pip install -e ".[dev]"
           python scripts/check_public_hygiene.py
-          python scripts/update_readme_after_publish.py --check-source-version
+          python scripts/check_install_docs.py
           python -m pytest tests -m "not live" -v
           python scripts/verify_clean_install.py
       - name: Download approved GitHub Release assets

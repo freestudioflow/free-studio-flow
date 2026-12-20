@@ -28,7 +28,9 @@ def compare(analysis, edit, mapping):
     used_clips = set()
     require(isinstance(mapping, list) and mapping, "REFERENCE_COMPARE_INVALID")
     for match in mapping:
-        fields(match, "reference_shot clip_id")
+        require(isinstance(match, dict), "REFERENCE_COMPARE_INVALID")
+        fields(match, "reference_shot clip_id reference_range" if "reference_range" in match
+               else "reference_shot clip_id")
         shot = match["reference_shot"]
         clip_id = match["clip_id"]
         require(shot in reference_shots and clip_id in clips and clip_id not in used_clips,
@@ -36,6 +38,12 @@ def compare(analysis, edit, mapping):
         used_clips.add(clip_id)
         clip = clips[clip_id]
         start, end = reference_shots[shot]
+        if "reference_range" in match:
+            excerpt = match["reference_range"]
+            require(isinstance(excerpt, list) and len(excerpt) == 2
+                    and all(type(frame) is int for frame in excerpt)
+                    and start <= excerpt[0] < excerpt[1] <= end, "REFERENCE_COMPARE_TIMING_UNKNOWN")
+            start, end = excerpt
         reference_pts = [pts[start], pts[end] if end < len(pts) else timeline["end_pts"]]
         require(type(reference_pts[1]) is int and reference_pts[1] > reference_pts[0],
                 "REFERENCE_COMPARE_TIMING_UNKNOWN")

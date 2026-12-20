@@ -18,7 +18,7 @@ SIDE = 32
 STRIDE = SIDE * SIDE * 3
 
 
-def _run(args, deadline):
+def _run(args, deadline, *, stderr=False):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise ProductionError("REFERENCE_DEADLINE")
@@ -27,6 +27,8 @@ def _run(args, deadline):
         raise ProductionError("REFERENCE_DEADLINE")
     if not result.ok:
         raise ProductionError("REFERENCE_DECODE")
+    if stderr:
+        return result.raw_stderr or result.stderr
     return result.raw_stdout or result.stdout
 
 
@@ -50,15 +52,24 @@ def _timeline(frames, stream):
                 [[ticks[-1],ticks[-1]+terminal if type(terminal) is int and terminal>0 else None]]}
 
 
-def _changes(stream):
+def gradual_spans(edges):
+    run = []
+    for index, magnitude in edges:
+        if run and index != run[-1][0] + 1:
+            if len(run) >= 6 and sum(value for _, value in run) >= 32:
+                yield [run[0][0] - 1, run[-1][0]]
+            run.clear()
+        run.append((index, magnitude))
+    if len(run) >= 6 and sum(value for _, value in run) >= 32:
+        yield [run[0][0] - 1, run[-1][0]]
+
+
+def _changes(stream, gradual_edge=None):
     prior = stream.read(STRIDE)
     cuts = []
     fades = []
     gradual = []
-    def finish():
-        if len(gradual)>=6 and sum(value for _,value in gradual)>=32:
-            fades.append([gradual[0][0]-1, gradual[-1][0]])
-        gradual.clear()
+
     index = 1
     while frame := stream.read(STRIDE):
         if len(frame)!=STRIDE:
@@ -68,14 +79,13 @@ def _changes(stream):
         magnitude = statistics.fmean(differences)
         if coverage>=.75 and magnitude>=20:
             cuts.append(index)
-            finish()
         elif coverage>=.75 and magnitude>=.75:
             gradual.append((index,magnitude))
-        else:
-            finish()
+            if gradual_edge is not None:
+                gradual_edge(index, magnitude)
         prior = frame
         index += 1
-    finish()
+    fades.extend(gradual_spans(gradual))
     return cuts, fades, index
 
 

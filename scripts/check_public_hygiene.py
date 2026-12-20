@@ -31,6 +31,7 @@ PUBLIC_FILES = {
     "compatibility/pdx_contract_seal_input_v1.json",
     "compatibility/pdx_official_pin_rc7_a8_a3.json",
     "docs/ASSETS.md",
+    "skills/fsf/SKILL.md",
     "docs/AUDIO.md",
     "docs/BLENDER.md",
     "docs/CONSISTENCY_REVIEW.md",

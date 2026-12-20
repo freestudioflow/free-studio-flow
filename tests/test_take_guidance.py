@@ -45,3 +45,25 @@ def test_guidance_cli_routes_evidence_without_dispatch(tmp_path, capsys):
     assert result["recheck_boundaries"] == [4, 7]
     candidate.write_bytes(b"another candidate")
     assert route()["reason"] == "invalid_binding"
+
+
+def test_numeric_guidance_derives_failures_and_requires_complete_evidence():
+    from fsf.production.take_guidance import guide_window
+
+    brief = {"frames": 3, "checks": {
+        "unexpected-parts": {"target": "performer", "range": [0, 3], "bounds": {"min": 0, "max": 0}},
+        "visibility": {"target": "indicator", "range": [2, 3], "bounds": {"min": 1, "max": 1}},
+    }}
+    sha = "a" * 64
+    excess = {"target": "performer", "evidence": "Part counts from tracked regions.",
+              "observations": [{"frame": i, "value": int(i == 1)} for i in range(3)]}
+    visibility = {"target": "indicator", "evidence": "Visible pixels in the measured region.",
+                  "observations": [{"frame": 2, "value": 1}]}
+    report = {"candidate_sha256": sha, "contract_sha256": digest(brief),
+              "checks": {"unexpected-parts": excess, "visibility": visibility}}
+    capabilities = {"replace-region": "interval"}
+    outcome = guide_window(brief, sha, report, capabilities)
+    assert outcome["action"] == "repair"
+    assert outcome["route"]["intervals"][0]["start"] == 1
+    excess["observations"].pop()
+    assert guide_window(brief, sha, report, capabilities)["action"] == "review"

@@ -13,3 +13,4 @@ recursive-include src/fsf/schemas *.schema.json
 recursive-include src/fsf/remote/templates *.json *.md
 recursive-include src/fsf/production *.gd
 recursive-include src/fsf/tools *.mjs
+include skills/fsf/SKILL.md

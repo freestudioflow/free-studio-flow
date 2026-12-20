@@ -66,7 +66,7 @@ def verify_post_receipt(folder):
         if (len(bindings) != len(set(bindings)) or len({c["clip_id"] for c in clips}) != len(clips)
                 or any(c["source_id"] not in bindings or c["out_frame"] <= c["in_frame"] for c in clips)
                 or receipt["total_frames"] != sum(c["out_frame"] - c["in_frame"] for c in clips)
-                or set(names) - {"movie.mp4", "qc.json", "source_manifest.json", "captions.srt", "audio_report.json", "audio_analysis.json"}):
+                or set(names) - {"movie.mp4", "qc.json", "source_manifest.json", "captions.srt", "audio_report.json", "audio_analysis.json", "video_segments.json"}):
             return False
         if "audio_report.json" in names:
             audio_report = read_json(safe_file(folder, "audio_report.json"))
@@ -159,6 +159,8 @@ class PostContext:
             self.check()
             write_json(folder / "manifest.json", self.bindings)
         elif operation == "fsf.edit.assemble":
+            segments = []
+            segment_cache = directory(output.parents[1] / "video_segment_cache")
             for source_id, item in sources.items():
                 path = safe_file(output, f"sources/{source_id}.mp4")
                 if file_sha(path) != item["binding"]["sha256"]:
@@ -169,7 +171,7 @@ class PostContext:
                 token = ACTIVE_DEADLINE.set(Deadline())
                 try:
                     settings = {**self.context, "audio":"strip"}
-                    video, _ = render(self.edit, settings, sources, folder)
+                    video, _ = render(self.edit, settings, sources, folder, segment_cache=segment_cache, segment_receipts=segments)
                     materialized = read_json(safe_file(output,"sources/audio_manifest.json"))
                     if (materialized.get("manifest_digest") != digest({k:v for k,v in materialized.items() if k != "manifest_digest"})
                             or materialized.get("edit_digest") != self.edit["edit_digest"]):
@@ -195,7 +197,8 @@ class PostContext:
                 finally:
                     ACTIVE_DEADLINE.reset(token)
             else:
-                render(self.edit, self.context, sources, folder)
+                render(self.edit, self.context, sources, folder, segment_cache=segment_cache, segment_receipts=segments)
+            write_json(folder / "video_segments.json", {"edit_digest": self.edit["edit_digest"], "segments": segments})
             self.check()
         elif operation == "fsf.edit.publish":
             folder = output / "delivery"
@@ -211,6 +214,8 @@ class PostContext:
             names = ["movie.mp4", "qc.json"] + (["captions.srt"] if self.context["subtitles"] != "none" else [])
             if enabled(self.edit):
                 names.extend(["audio_report.json", "audio_analysis.json"])
+            if (output / "staging/video_segments.json").is_file():
+                names.append("video_segments.json")
             for name in names:
                 source = safe_file(output, "staging/" + name)
                 shutil.copyfile(source, stage / name)

@@ -26,7 +26,7 @@ def _tool(argv, deadline):
     return result.stdout
 
 
-def video_timing(path, ffprobe, *, clock, frames, deadline):
+def video_timing(path, ffprobe, *, clock, frames, deadline, terminal_tolerance=Fraction(0)):
     base = [ffprobe, '-v', 'error', '-protocol_whitelist', 'file']
     info = json.loads(_tool(base + ['-show_streams', '-of', 'json', str(path)], deadline))
     streams = info['streams']
@@ -37,7 +37,7 @@ def video_timing(path, ffprobe, *, clock, frames, deadline):
     timebase = Fraction(stream['time_base'])
     duration = Fraction(frames, 1) / rate
     if (Fraction(stream['avg_frame_rate']) != rate or int(stream.get('nb_frames', 0)) != frames
-            or int(stream.get('duration_ts', -1)) * timebase != duration):
+            or abs(int(stream.get('duration_ts', -1)) * timebase - duration) > terminal_tolerance):
         raise ProductionError('FEATURE_MEDIA_CLOCK')
     raw = _tool(base + ['-select_streams', 'v:0', '-show_frames',
                          '-show_entries', 'frame=best_effort_timestamp', '-of', 'csv=p=0', str(path)], deadline)

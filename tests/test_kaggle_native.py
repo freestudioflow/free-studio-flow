@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 import sys
 from types import SimpleNamespace
+from zipfile import ZipFile
+from fsf import __version__
 from fsf.remote.artifacts import ArtifactStore,store_public_identity
 from fsf.remote.contracts import RemoteError,seal
 from fsf.remote.v2 import prepare_request,run_worker,collect_result
@@ -41,8 +43,20 @@ def test_native_gpu_does_not_require_unrelated_secret_binding(native,monkeypatch
     assert calls==['native_prepare']
 
 @pytest.fixture
-def native(case,remote_wheel):
+def native(case,remote_wheel,request,monkeypatch):
     root,_,_,profile,old=case
+    if getattr(request, 'param', None) == 'inline':
+        # These tests exercise inline transport policy, not an installable worker.
+        # Keep the payload small independently of the release wheel's size.
+        from fsf.remote import v2
+
+        remote_wheel = root / f'free_studio_flow-{__version__}-py3-none-any.whl'
+        with ZipFile(remote_wheel, 'w') as archive:
+            archive.writestr('fsf/__init__.py', '# Inline transport fixture\n')
+            archive.writestr(f'free_studio_flow-{__version__}.dist-info/METADATA',
+                             f'Name: free-studio-flow\nVersion: {__version__}\n')
+        identity = v2.wheel_identity(remote_wheel)
+        monkeypatch.setattr(v2, 'worker_identity', lambda: identity)
     store=ArtifactStore(config(root/'native'))
     profile=copy.deepcopy(profile)
     profile['store_binding'].update(store_id=store.profile['store_id'],config_digest=store_public_identity(store.profile))
@@ -64,6 +78,7 @@ def test_native_real_cpu_roundtrip_no_credential_manager(native,monkeypatch):
     assert json.loads((root/'accepted/accepted/outputs/result.json').read_text())['square']==49
     assert collected['motion_review']=='not_reviewed'
 
+@pytest.mark.parametrize('native', ['inline'], indirect=True)
 def test_native_notebook_has_no_secret_binding_and_binds_gpu(native):
     root,store,_,request=native
     doc=prepare(request,store,root/'prepared')
@@ -90,6 +105,7 @@ def test_native_reference_identity_not_basename_or_hash_only(native,field,value)
     ref={**request['worker_wheel'],field:value}
     with pytest.raises(RemoteError):store.get(ref,output=root/'bad',state_root=root)
 
+@pytest.mark.parametrize('native', ['inline'], indirect=True)
 def test_native_api_submission_and_tamper_guard(native,monkeypatch):
     from fsf.remote.kaggle_native import call
     root,store,profile,request=native
@@ -146,6 +162,7 @@ def test_native_ssh_uses_existing_disk_and_scp(native):
     launcher=(root/'prepared/native-launch.py').read_text()
     assert 'WORK_ROOT' in launcher and 'RESULT_OUT' in launcher
 
+@pytest.mark.parametrize('native', ['inline'], indirect=True)
 def test_existing_native_notebook_is_bound_to_exact_new_version(native,monkeypatch):
     from fsf.remote.kaggle_native import call
     from fsf.remote import kaggle_v2_api as gateway
@@ -183,6 +200,7 @@ def test_oversize_native_input_uses_private_dataset(native,monkeypatch):
     root,store,profile,request=native
     profile=copy.deepcopy(profile);profile['transport']='kaggle'
     profile['settings']={'accelerator':'NvidiaTeslaT4','owner_env':'SYNTHETIC_KAGGLE_OWNER'}
+    inline_cap=store.profile['max_inline_notebook_bytes']
     store.profile['max_inline_notebook_bytes']=1024
     directory=root/'external';directory.mkdir()
     with pytest.raises(RemoteError,match='REMOTE_KAGGLE_NATIVE_INPUT_TOO_LARGE'):prepare(request,store,directory)
@@ -191,8 +209,8 @@ def test_oversize_native_input_uses_private_dataset(native,monkeypatch):
     inline=len(json.dumps(notebook(request,bundle)).encode())
     external=len(json.dumps(external_notebook(request,sha(bundle),slug)).encode())
     assert external<inline
-    limit=inline-1
-    assert 1024<=limit<=1048576 and external<=limit
+    limit=min(inline-1, inline_cap)
+    assert 1024<=limit and external<=limit<inline
     store.profile['max_inline_notebook_bytes']=limit
     shutil.rmtree(directory);directory.mkdir()
     store_path=root/'native.json';store_path.write_text(json.dumps(store.profile))
