@@ -221,15 +221,19 @@ class KaggleAdapter(Adapter):
         data = {"operation": operation, "request_digest": request["request_digest"], "directory": str(directory),
                 "settings": self.settings, "deadline_seconds": request["policy"]["deadline_seconds"]}
         write_json(directory/"provider-call.json", data)
+        response=directory/"provider-response.json"
+        response.unlink(missing_ok=True)
         from fsf.live.credentials import kaggle_credential_environment
         with kaggle_credential_environment() as env:
             result = run_safe_subprocess([sys.executable, "-m", "fsf.remote.kaggle_api", str(directory/"provider-call.json")],
-                                        env=env, inherit_env=False, timeout_seconds=120, output_limit_bytes=65536)
-        if result.timed_out or result.returncode:
+                                        env=env, inherit_env=False, timeout_seconds=300 if operation=="prepare" else 120, output_limit_bytes=65536)
+        if result.timed_out or result.returncode not in (0,2) or not response.is_file():
             raise RemoteError("REMOTE_KAGGLE_API_FAILED")
-        value = read_json(directory/"provider-response.json")
+        value = read_json(response)
         if not value.get("ok"):
-            raise RemoteError(value.get("code", "REMOTE_KAGGLE_API_FAILED"))
+            raise RemoteError(value.get("code", "REMOTE_KAGGLE_API_FAILED"), diagnostic=value.get("diagnostic"))
+        if result.returncode:
+            raise RemoteError("REMOTE_KAGGLE_API_FAILED")
         return value["result"]
 
     def prepare(self, request, bundle, directory):
@@ -238,7 +242,7 @@ class KaggleAdapter(Adapter):
         import importlib.metadata
         if importlib.metadata.version("kaggle") != "2.2.4":
             raise RemoteError("REMOTE_KAGGLE_SDK_VERSION")
-        self._call("prepare", request, directory)
+        return self._call("prepare", request, directory)
 
     def submit(self, request, bundle, directory):
         return self._call("submit", request, directory)

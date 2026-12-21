@@ -176,3 +176,8 @@ and weights are verified separately for production jobs.
 If doctor reports missing FFmpeg, add installed media tools to PATH or run
 `fsf agent doctor --bootstrap-media` to allow a bounded download. The equivalent
 option on first-run performs setup and renders the example in that command.
+
+After the first run, play `<job-dir>/assembled_timeline.mp4` and run
+`fsf verify --job <job-dir>`. Return the playable file and its technical
+conformance result. For real footage, see [original clip audio](EDIT_AND_POST.md#keep-original-clip-audio)
+and [production asset packs](PRODUCTION_WORKFLOWS.md#snapshot-and-verify-a-production-asset-pack).

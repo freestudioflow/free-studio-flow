@@ -30,7 +30,10 @@ def _save(path, value):
 
 def summary(ledger):
     """No provider account, host, URL, credentials or raw logs in diagnostics."""
-    return {k: ledger[k] for k in ("dispatch_id", "request_digest", "status", "submitted_count", "accepted_result_digest")}
+    result={k: ledger[k] for k in ("dispatch_id", "request_digest", "status", "submitted_count", "accepted_result_digest")}
+    if "preparation" in ledger:
+        result["preparation"]=ledger["preparation"]
+    return result
 
 
 def submit_bundle(bundle, *, profile, state_root, adapter=None):
@@ -71,7 +74,10 @@ def submit_bundle(bundle, *, profile, state_root, adapter=None):
             if adapter is None:
                 from fsf.remote.transports import adapter_for
                 adapter = adapter_for(profile)
-            adapter.prepare(request, directory/"request.zip", directory)
+            preparation=adapter.prepare(request, directory/"request.zip", directory)
+            if profile["transport"]=="kaggle" and isinstance(preparation,dict) and "input_transport" in preparation:
+                ledger["preparation"]={k:preparation[k] for k in
+                    ("input_transport","inline_notebook_bytes","notebook_bytes","inline_limit_bytes")}
             # Durable before the first irreversible submit. A thrown/ambiguous
             # response can only be reconciled, never blindly submitted again.
             ledger["status"] = "submission_unknown"

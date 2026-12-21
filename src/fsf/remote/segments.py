@@ -80,8 +80,9 @@ def consumed_budget(state):
         if a.get('status')!='reused_render')
 
 
-def run(plan,*,state_root,driver):
+def run(plan,*,state_root,driver,max_in_flight=1):
     """Driver is a product adapter; it cannot mark a segment complete on submit."""
+    if type(max_in_flight) is not int or max_in_flight<1:raise RemoteError('REMOTE_INVALID')
     plan=validate_plan(plan);root=_root(state_root);directory=root/plan['plan_digest'];directory.mkdir(exist_ok=True)
     _no_links(directory)
     with edit_lock(directory/'.run-target'):
@@ -91,6 +92,9 @@ def run(plan,*,state_root,driver):
             if read_json(directory/'plan.json')!=plan:raise RemoteError('REMOTE_INTEGRITY')
         else:write_json(directory/'plan.json',plan)
         save()
+        active=sum(1 for entry in state['segments'].values() if not entry['complete'] and entry['attempts']
+                   and entry['attempts'][-1]['status'] not in {'failed','cancelled'})
+        running_segment=None
         for segment in plan['segments']:
             current=state['segments'][segment['segment_id']]
             if not current['attempts'] and hasattr(driver,'reuse'):
@@ -120,18 +124,23 @@ def run(plan,*,state_root,driver):
             attempts=current['attempts']
             attempt=attempts[-1] if attempts and attempts[-1]['status'] not in {'failed','cancelled'} else None
             if attempt is None:
+                if active>=max_in_flight:continue
                 remaining=plan['budget_seconds']-consumed_budget(state)
                 if remaining<1:raise RemoteError('REMOTE_GROUP_BUDGET_EXCEEDED')
                 if len(attempts)>=plan['max_attempts_per_segment'] or state['attempt_count']>=plan['max_total_attempts']:
                     raise RemoteError('REMOTE_GROUP_BUDGET_EXCEEDED')
                 number=len(attempts)+1
-                request=driver.prepare(plan,segment,number,int(remaining))
+                pending=sum(1 for entry in state['segments'].values() if not entry['attempts'] or
+                            (not entry['complete'] and entry['attempts'][-1]['status'] in {'failed','cancelled'}))
+                reservation=max(1,int(remaining)//min(pending,max_in_flight-active))
+                request=driver.prepare(plan,segment,number,reservation)
                 write_json(directory/(segment['segment_id']+'-'+str(number)+'.json'),request)
                 attempt={'attempt_id':number,'request_digest':request['request_digest'],'status':'submission_intent','provider_status':'unknown',
-                         'started_at':time.time(),'budget_seconds':request.get('policy',{}).get('deadline_seconds',int(remaining))}
+                         'started_at':time.time(),'budget_seconds':request.get('policy',{}).get('deadline_seconds',reservation)}
                 attempts.append(attempt);state['attempt_count']+=1;save()
                 observation=driver.submit(request)
                 attempt.update(status=observation['status'],provider_status=observation.get('provider_status','unknown'));save()
+                active+=1
             else:
                 request=read_json(directory/(segment['segment_id']+'-'+str(attempt['attempt_id'])+'.json'))
             observation=driver.observe(request)
@@ -145,7 +154,9 @@ def run(plan,*,state_root,driver):
             if observation['status']=='submission_unknown' or observation['provider_status']=='unknown':
                 return {'status':'reconcile_required','segment_id':segment['segment_id'],'attempt_count':state['attempt_count']}
             if observation['provider_status']!='completed':
-                return {'status':'running','segment_id':segment['segment_id'],'attempt_count':state['attempt_count']}
+                running_segment=segment['segment_id']
+                if max_in_flight==1:break
+                continue
             try:complete=driver.accept(request,plan,segment,attempt['attempt_id'])
             except RemoteError as exc:
                 if exc.code in {'REMOTE_QC_FAILED','REMOTE_GPU_DEVICE_MISMATCH','REMOTE_FRAME_SEQUENCE'}:
@@ -153,6 +164,9 @@ def run(plan,*,state_root,driver):
                     return {'status':'failed_segment','segment_id':segment['segment_id'],'attempt_count':state['attempt_count']}
                 raise
             current['complete']=validate_complete(complete,plan,segment,request,attempt['attempt_id']);save()
+            active-=1
             write_json(directory/(segment['segment_id']+'.complete.json'),complete)
+        if any(not entry['complete'] for entry in state['segments'].values()):
+            return {'status':'running','segment_id':running_segment,'attempt_count':state['attempt_count']}
         return {'status':'completed','plan_digest':plan['plan_digest'],'attempt_count':state['attempt_count'],
                 'complete_digests':[state['segments'][s['segment_id']]['complete']['complete_digest'] for s in plan['segments']]}

@@ -324,7 +324,10 @@ def _run_worker(request,*,store,output_root,approved_recipe,local_runtime_networ
     request=validate_request(request,store)
     if request['recipe']['recipe_digest']!=approved_recipe:raise RemoteError('REMOTE_RECIPE_NOT_APPROVED')
     root=_root(output_root);key=request['request_digest'];directory=root/key
-    with edit_lock(root/'.v2-worker'):
+    # Keep GPU selection serialized on this worker root. CPU requests write
+    # only into their own request directories and can run concurrently.
+    lock_name='.v2-worker' if request['policy']['gpu'] else '.v2-worker-'+key
+    with edit_lock(root/lock_name):
         directory.mkdir(exist_ok=True);_no_links(directory)
         receipt_path=directory/'result.json'
         if receipt_path.exists():

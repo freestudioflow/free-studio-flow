@@ -113,10 +113,13 @@ def main(argv=None):
     segment_run=commands.add_parser('segments-run',help='Continue only unfinished segments with durable attempt budgets')
     segment_run.add_argument('plan')
     for name in ('template','profile','store','state'):segment_run.add_argument('--'+name,required=True,action=_Once)
+    segment_run.add_argument('--destinations',action=_Once,help='Relative profile map, one entry for every segment')
     segment_run.add_argument('--wait',action='store_true')
+    segment_run.add_argument('--max-in-flight',type=_integer,action=_Once)
     segment_deliver=commands.add_parser('segments-assemble',help='Verify every global frame and encode once with pinned CPU x264')
     segment_deliver.add_argument('plan')
     for name in ('template','profile','store','state','out','ffmpeg'):segment_deliver.add_argument('--'+name,required=True,action=_Once)
+    segment_deliver.add_argument('--destinations',action=_Once,help='Relative profile map, one entry for every segment')
     dispatch=commands.add_parser("dispatch",help="Persist intent and submit once")
     dispatch.add_argument("bundle")
     dispatch.add_argument("--wait",action="store_true")
@@ -161,7 +164,9 @@ def main(argv=None):
             from fsf.remote.segment_driver import BlenderSegmentDriver
             store=ArtifactStore(read_json(args.store));template=read_json(args.template);plan=read_json(args.plan)
             driver_root=Path(args.state)/'driver';driver_root.mkdir(exist_ok=True)
-            driver=BlenderSegmentDriver(template,profile=read_json(args.profile),store=store,store_config=args.store,state_root=driver_root)
+            from fsf.remote.segment_driver import load_destinations
+            destinations=load_destinations(args.destinations,plan) if args.destinations else None
+            driver=BlenderSegmentDriver(template,profile=read_json(args.profile),store=store,store_config=args.store,state_root=driver_root,destinations=destinations)
             if args.operation=='segments-assemble':
                 from fsf.remote.segment_delivery import assemble
                 result=assemble(plan,driver=driver,state_root=args.state,output_root=args.out,
@@ -170,10 +175,12 @@ def main(argv=None):
                 from fsf.remote.segments import run
                 end=time.monotonic()+plan['budget_seconds']
                 while True:
-                    result=run(plan,state_root=args.state,driver=driver)
+                    result=run(plan,state_root=args.state,driver=driver,
+                        max_in_flight=1 if args.max_in_flight is None else args.max_in_flight)
                     if not args.wait or result['status']!='running':break
                     if time.monotonic()>=end:raise RemoteError('REMOTE_GROUP_BUDGET_EXCEEDED')
-                    time.sleep(.25 if driver.profile['transport']=='local' else 3)
+                    transports={driver.profile.get('transport'),*(item.get('transport') for item in driver.destinations.values())}
+                    time.sleep(.25 if transports=={'local'} else 3)
                 if result['status'] not in {'completed','paused'}:
                     print(json.dumps({'ok':False,'result':result}));return 3 if result['status'] in {'running','reconcile_required'} else 2
         elif args.operation=='preflight-v2':
@@ -251,10 +258,22 @@ def main(argv=None):
             result=revalidate(Path(args.outputs),request,read_json(args.visible),
                 original_result=read_json(args.original_result),destination=args.out)
         elif args.operation=="templates":
-            from fsf.core.asset_library import _root
-            root=_root(args.out)
+            from fsf.core.asset_library import _no_links, _root
+            destination=Path(args.out).absolute()
+            for ancestor in (destination, *destination.parents):
+                if ancestor.exists() or ancestor.is_symlink():
+                    _no_links(ancestor)
+                    break
+            destination.mkdir(parents=True, exist_ok=True)
+            root=_root(destination)
             items=[p for p in resources.files("fsf.remote.templates").iterdir() if p.name.endswith((".json",".md"))]
-            if any((root/p.name).exists() for p in items):raise RemoteError("REMOTE_TARGET_EXISTS")
+            occupied=sorted(p.name for p in root.iterdir())
+            if occupied:
+                raise RemoteError("REMOTE_TARGET_EXISTS", diagnostic={
+                    "conflicts":occupied[:20],
+                    "directory_not_empty":True,
+                    "next_step":"Choose an empty destination for the templates.",
+                })
             for p in items:(root/p.name).write_bytes(p.read_bytes())
             result={"files":sorted(p.name for p in items),"enabled":False}
         elif args.operation=='encoder-pin':

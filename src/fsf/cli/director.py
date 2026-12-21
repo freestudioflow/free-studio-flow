@@ -18,6 +18,19 @@ def file_sha(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def preview_egl_failure(log_path):
+    with log_path.open("rb") as log:
+        detail = log.read(65536).lower()
+    return any(marker in detail for marker in
+               (b"libegl", b"egl_not_initialized", b"failed to create egl"))
+
+
+def preview_egl_steps():
+    return ["Run fsf agent doctor.",
+            "On Debian or Ubuntu install libegl1 and a working EGL driver, then retry preview.",
+            "Omit --preview to run measurements without rendering."]
+
+
 def repair(stage, intent, receipt, patch, scene_sha):
     fields(patch, "expect action aim")
     require(seal(receipt, "receipt_digest") == receipt and receipt["receipt_digest"] == patch["expect"]
@@ -69,8 +82,14 @@ def execute(args):
             command = [str(args.blender.resolve(strict=True)), "--background", "--disable-autoexec",
                        str(scene), "--python-exit-code", "1", "--python", str(driver), "--",
                        str(compiled), str(scratch), "preview" if args.preview else "measure"]
-            with (out / "blender.log").open("wb") as log:
-                subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=900)
+            log_path = out / "blender.log"
+            try:
+                with log_path.open("wb") as log:
+                    subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=900)
+            except subprocess.CalledProcessError:
+                if args.preview and preview_egl_failure(log_path):
+                    require(False, "DIRECTOR_PREVIEW_EGL_UNAVAILABLE")
+                raise
             require(file_sha(scene) == scene_sha, "DIRECTOR_SCENE_CHANGED")
             measurement = read_json(scratch / "blender-measurement.json")
             require(measurement["frames"] == len(take["frames"]), "DIRECTOR_BLENDER_COVERAGE")
@@ -128,5 +147,9 @@ def main(argv=None):
     try:
         return execute(args)
     except (OSError, TypeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        print(json.dumps({"status": "blocked", "code": getattr(exc, "code", "DIRECTOR_LOCAL_ERROR")}))
+        code=getattr(exc, "code", "DIRECTOR_LOCAL_ERROR")
+        result={"status":"blocked","code":code}
+        if code=="DIRECTOR_PREVIEW_EGL_UNAVAILABLE":
+            result["next_steps"]=preview_egl_steps()
+        print(json.dumps(result))
         return 2

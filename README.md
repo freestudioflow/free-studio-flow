@@ -3,11 +3,16 @@
 Free Studio Flow (FSF) turns a Word shot list into a production plan, tracks
 generation and review, and assembles and verifies the finished video.
 
+**First time here?** [Make a local demo](#try-a-video-locally) without an account
+or GPU. If you are using an agent, go to the [three-command trial](#try-the-agent-entry-point)
+to discover workflows, check the environment, and return a clip with its receipts.
+
 ## Choose a workflow
 
 | I want to | Start here |
 | --- | --- |
 | Make a short video or edit existing clips | Run the local demo below, then use a [shot list](docs/GETTING_STARTED.md) or a [versioned edit](docs/EDIT_AND_POST.md). |
+| Keep original audio or reuse production assets | Follow the [original-audio edit](docs/EDIT_AND_POST.md#keep-original-clip-audio) or [snapshot and verify an asset pack](docs/PRODUCTION_WORKFLOWS.md#snapshot-and-verify-a-production-asset-pack). |
 | Direct and preview a scene | Use the [director and Blender workflow](docs/BLENDER.md) for scene assets, blocking, camera motion, and control previews. |
 | Dispatch, track and resume work | Use [private Kaggle or an existing SSH worker](docs/REMOTE_DATA_PLANE.md#platform-starter-routes), including RunPod Pods and AWS EC2. |
 | Check generated shots during production | Attach media evidence and use the [review gate](docs/CONSISTENCY_REVIEW.md). Model observations come from configured review adapters. |
@@ -60,7 +65,8 @@ fsf agent first-run --out agent-demo
 ```
 
 Use the `start_argv` entries in the capabilities JSON to select a workflow.
-The first run creates a playable synthetic clip and verification receipts.
+The first run creates `agent-demo/assembled_timeline.mp4` and verification receipts.
+Run `fsf verify --job agent-demo` to check the delivery before handing it back.
 If your published version lacks `fsf agent`, use the local demo above.
 To review an unpublished candidate, install the exact wheel from the review
 bundle after checking it against the accompanying SHA-256 manifest.

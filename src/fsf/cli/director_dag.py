@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from fsf.cli.director import file_sha
+from fsf.cli.director import file_sha, preview_egl_failure, preview_egl_steps
 from fsf.core.edit_store import read_json
 from fsf.production.contracts import publish, seal
 from fsf.production.director_compile import fields, require
@@ -19,10 +19,16 @@ def blender(args, request, scratch, out, mode):
     request_path = scratch / "request.json"
     request_path.write_text(json.dumps({**request, "mode": mode}, allow_nan=False), encoding="utf-8")
     worker = Path(__file__).resolve().parents[1] / "runtime" / "director_dag_blender.py"
-    with (out / f"blender-{mode}.log").open("wb") as log:
-        subprocess.run([str(args.blender.resolve(strict=True)), "--background", "--factory-startup",
-            "--disable-autoexec", "--python-exit-code", "1", "--python", str(worker), "--",
-            str(request_path), str(scratch)], check=True, stdout=log, stderr=subprocess.STDOUT, timeout=3600 if mode == "preview" else 900)
+    log_path = out / f"blender-{mode}.log"
+    try:
+        with log_path.open("wb") as log:
+            subprocess.run([str(args.blender.resolve(strict=True)), "--background", "--factory-startup",
+                "--disable-autoexec", "--python-exit-code", "1", "--python", str(worker), "--",
+                str(request_path), str(scratch)], check=True, stdout=log, stderr=subprocess.STDOUT, timeout=3600 if mode == "preview" else 900)
+    except subprocess.CalledProcessError:
+        if mode == "preview" and preview_egl_failure(log_path):
+            require(False, "DAG_PREVIEW_EGL_UNAVAILABLE")
+        raise
 
 
 def run(args):
@@ -260,5 +266,8 @@ def main(argv):
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
         code = getattr(exc, "code", "DAG_INPUT_INVALID" if not isinstance(exc, subprocess.SubprocessError)
                        else "DAG_LOCAL_TOOL_FAILED")
-        print(json.dumps(dict(status="blocked", code=code)))
+        result=dict(status="blocked", code=code)
+        if code == "DAG_PREVIEW_EGL_UNAVAILABLE":
+            result["next_steps"]=preview_egl_steps()
+        print(json.dumps(result))
         return 2

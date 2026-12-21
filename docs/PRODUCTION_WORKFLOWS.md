@@ -3,6 +3,23 @@
 This page describes the current source checkout. Check the installed package's
 CLI help before using these additions with an earlier published package.
 
+## Snapshot and verify a production asset pack
+
+Use a snapshot to pin the asset versions that go into a job. Start with a
+[registered asset](ASSETS.md) and a JSON list such as
+`[{"asset_id": "scene_reference", "version": "1"}]` in `selections.json`.
+Use an existing asset ID and version from your library. Create the `packs`
+directory before export.
+
+```text
+fsf production asset-snapshot selections.json --library library --out snapshot.json
+fsf production pack-export snapshot.json --library library --out packs
+fsf production pack-verify packs/<bundle>
+```
+
+Replace `<bundle>` with the `result.bundle` returned by export. Keep
+`snapshot.json`, the exported folder and the verify result together.
+
 The indexed production store is an opt-in, single-host authority. Existing JSON
 workflows keep their existing commands. A store coordinates tasks, submission
 intents and a shared authorization budget; it does not supply a model or certify
@@ -137,3 +154,29 @@ projects, addons and arbitrary scripts are not imported by this harness.
 Headless import and collision probes do not certify runtime FPS, visual quality,
 headset tracking or AR alignment. Other consumers require their own operator
 adapter and qualification profile.
+## Reference draft specification
+
+Use `fsf reference draft analysis.json --entities entities.json --spec draft-spec.json --out draft.json`.
+Create the entity registry first with `fsf reference organize analysis.json --spec entity-spec.json --out entities.json`;
+an empty registry specification is `[]`. Use a shot ID from the
+analysis. The following draft is valid with an empty registry and records
+unresolved assets, profile approval and rights explicitly.
+
+```json
+{
+  "preferences": {},
+  "shots": [{
+    "id": "remake-1",
+    "reference_shot": "shot-1",
+    "entities": [],
+    "depends_on": [],
+    "route": {
+      "kind": "edit", "profile_digest": null,
+      "required_channels": [], "provided_channels": [],
+      "ceiling_units": 0, "worst_units": 0
+    },
+    "assets": [null],
+    "rights": {"reference": false, "original_audio": false, "fonts": false, "delivery": false}
+  }]
+}
+```

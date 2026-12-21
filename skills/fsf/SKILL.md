@@ -45,6 +45,8 @@ permissions for paid jobs.
 | Task | Safe first command or handoff |
 | --- | --- |
 | Video production and editing | Run `fsf agent first-run --out demo-output`. For an existing edit, inspect `fsf edit --help`. |
+| Original clip audio | Run `fsf edit plan --help`, then follow [original clip audio](../../docs/EDIT_AND_POST.md#keep-original-clip-audio). Return the playable delivery and receipt. |
+| Production asset pack | Run `fsf production asset-snapshot --help`. Follow [snapshot, export and verify](../../docs/PRODUCTION_WORKFLOWS.md#snapshot-and-verify-a-production-asset-pack). |
 | Direction and previsualization | Run `fsf director dag --help` for admission, compilation and Blender verification. |
 | Remote dispatch and resume | Run `fsf remote prepare-v2 --help`. The job lifecycle is prepare-v2, preflight-v2, dispatch-v2, status-v2, fetch-v2 and artifact verification. Dispatch only an approved job. |
 | Production quality review | Run `fsf director dag review-media --help`. Use configured, authorized review adapters for semantic checks. |

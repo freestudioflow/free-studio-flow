@@ -1,10 +1,12 @@
 """Stable, credential-free entry points for tool-using agents."""
 
 import argparse
+import ctypes
 import json
 from pathlib import Path
 import shutil
 from subprocess import TimeoutExpired
+import sys
 import time
 
 from fsf import __version__
@@ -31,12 +33,32 @@ def _failure(code, message, next_steps, status=1):
     return status
 
 
+def _profile_guidance(path=None):
+    guidance={"starter_profiles":"disabled_until_operator_approval",
+              "next_step":"Run fsf remote templates --out <directory>, then obtain operator approval for the profile, recipe and allocation before preflight and dispatch."}
+    if path is not None:
+        from fsf.core.edit_store import read_json
+        profile=read_json(path)
+        guidance.update(status="enabled" if profile.get("authorized") is True else "disabled",
+                        transport=profile.get("transport") if profile.get("transport") in
+                        {"kaggle","ssh","local","command","http"} else "unknown")
+    return guidance
+
+
 def _doctor():
     try:
         with local_media_tools():
             media_ready = True
     except JobMediaError:
         media_ready = False
+    egl="not_applicable"
+    if sys.platform.startswith("linux"):
+        try:
+            ctypes.CDLL("libEGL.so.1")
+        except OSError:
+            egl="missing"
+        else:
+            egl="available"
     return {
         "first_run_ready": media_ready,
         "media_tools": "available" if media_ready else "missing",
@@ -46,6 +68,8 @@ def _doctor():
         "next_steps": (["fsf agent first-run"] if media_ready else
                        ["fsf agent doctor --bootstrap-media", "Or install FFmpeg and FFprobe on PATH."]),
         "model_diagnostics": "fsf remote diagnose --profile <profile.json>",
+        "blender_preview":{"libegl":egl, "next_step":
+            "On Debian or Ubuntu, install libegl1 and a working EGL driver before rendering a preview." if egl=="missing" else None},
     }
 
 
@@ -57,6 +81,7 @@ def main(argv=None):
     start = operations.add_parser("first-run", help="Run and verify the credential-free synthetic example")
     start.add_argument("--out", default="fsf-first-run", help="Job directory")
     for command in (doctor, start):
+        command.add_argument("--profile", type=Path, help="Check remote profile authorization without dispatching")
         command.add_argument("--bootstrap-media", action="store_true",
                              help="Allow a bounded FFmpeg download if local media tools are missing")
     try:
@@ -65,13 +90,17 @@ def main(argv=None):
         return _failure("AGENT_ARGUMENT_INVALID", str(error), ["fsf agent --help"], 2)
 
     if args.operation == "capabilities":
-        _emit({"ok": True, "version": __version__, "commands": {
+        from fsf.studio import list_studio_flows
+        _emit({"ok": True, "version": __version__,
+               "flows":[{"skill":row["skill"],"readiness":"shape-only"} for row in list_studio_flows()],
+               "commands": {
             "doctor": "fsf agent doctor", "first_run": "fsf agent first-run",
             "reference": "fsf reference --help", "production": "fsf production --help",
             "model_profiles": "fsf remote diagnose --profile <profile.json>",
         }, "workflows": {
             "video_production_and_editing": {
                 "name": "Video production and editing",
+                "readiness": "runnable",
                 "start_argv": ["fsf", "agent", "first-run", "--out", "<job-dir>"],
                 "plan_argv": ["fsf", "plan", "<shots.docx>", "--media", "--out", "<plan.json>"],
                 "verify_argv": ["fsf", "verify", "--job", "<job-dir>"],
@@ -80,11 +109,13 @@ def main(argv=None):
             },
             "direction_and_previsualization": {
                 "name": "Direction and previsualization",
+                "readiness": "runnable",
                 "start_argv": ["fsf", "director", "dag", "--help"],
                 "scope": "Inspect the story DAG contract and Blender admission, compile and verification commands.",
             },
             "remote_dispatch": {
                 "name": "Remote dispatch and resume",
+                "readiness": "needs-adapter",
                 "start_argv": ["fsf", "remote", "prepare-v2", "--help"],
                 "operations": ["prepare-v2", "preflight-v2", "dispatch-v2", "status-v2", "fetch-v2"],
                 "resume_evidence": {
@@ -99,11 +130,13 @@ def main(argv=None):
             },
             "production_quality_review": {
                 "name": "Production quality review",
+                "readiness": "needs-adapter",
                 "start_argv": ["fsf", "director", "dag", "review-media", "--help"],
                 "scope": "Review bound media; configured review adapters supply model observations.",
             },
             "pdx_local_ai": {
                 "name": "PDX Local AI integration",
+                "readiness": "needs-adapter",
                 "documentation": "https://github.com/prodocux/pdx-local-ai",
                 "access_evidence": {
                     "unauthorized_source": "PERMISSION_DENIED",
@@ -114,6 +147,7 @@ def main(argv=None):
             },
             "reference_remake": {
                 "name": "Reference video analysis and remake",
+                "readiness": "runnable",
                 "when": "Analyze a source film shot by shot, draft an editable remake, or compare an edit to its reference.",
                 "entry": "fsf reference --help",
                 "start_argv": ["fsf", "reference", "analyze", "<source>", "--out", "<analysis.json>"],
@@ -123,6 +157,8 @@ def main(argv=None):
             },
             "first_person_view_conversion": {
                 "name": "First-person view conversion",
+                "readiness": "needs-adapter",
+                "local_operations": {"viewpoint-plan":"runnable","viewpoint-verify":"runnable"},
                 "when": "Convert a third-person source to a named subject's first-person viewpoint.",
                 "entry": "fsf production viewpoint-plan --help",
                 "start_argv": ["fsf", "production", "viewpoint-plan", "<brief.json>", "<adapter.json>", "<source>"],
@@ -135,6 +171,11 @@ def main(argv=None):
                                  "credentials_required": False, "media_kind": "synthetic",
                                  "provider_inference": False, "score_scope": "technical_conformance"}})
         return 0
+    try:
+        profile_guidance=_profile_guidance(args.profile)
+    except (OSError,ValueError,AttributeError,TypeError):
+        return _failure("AGENT_PROFILE_INVALID","Could not read the selected profile.",
+                        ["Supply an FSF remote profile JSON exported by fsf remote templates."],2)
     if getattr(args, "bootstrap_media", False) and not _doctor()["first_run_ready"]:
         from fsf.conformance.media import ensure_media_tools_on_path
 
@@ -145,6 +186,7 @@ def main(argv=None):
                             ["Install FFmpeg and FFprobe on PATH.", "fsf agent doctor"])
     if args.operation == "doctor":
         result = _doctor()
+        result["remote_profile"]=profile_guidance
         _emit({"ok": result["first_run_ready"], "doctor": result})
         return 0 if result["first_run_ready"] else 1
 
@@ -166,6 +208,7 @@ def main(argv=None):
         return _failure("AGENT_OUTPUT_INVALID", "The output directory could not be used.",
                         ["Choose a writable, new directory with an existing parent."])
     _emit({"ok": True, "elapsed_seconds": round(time.monotonic() - begin, 3), "output_dir": args.out,
+           "remote_profile":profile_guidance,
            "media": str(Path(args.out) / result["artifact"]), "receipt": str(Path(args.out) / "demo-result.json"),
            "assembly_receipt": str(Path(args.out) / "assembly_receipt.json"), "result": result,
            "score": {"scope": "technical_conformance", "passed": int(result["evaluation_status"] == "conforms"),

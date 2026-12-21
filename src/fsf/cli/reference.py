@@ -80,6 +80,11 @@ def main(argv=None):
         if args.operation != "analyze":
             from fsf.production.reference_draft import update
 
+            if not args.spec:
+                print(json.dumps({"ok":False,"error":{"code":"REFERENCE_DRAFT_INVALID",
+                      "missing":["--spec"],
+                      "example":"docs/PRODUCTION_WORKFLOWS.md#reference-draft-specification"}}))
+                return 2
             if (not args.spec or (args.operation == "draft") != bool(args.entities)
                     or any((args.audio_source, args.classifier, args.detector, args.contacts))):
                 raise ProductionError("REFERENCE_DRAFT_INVALID")

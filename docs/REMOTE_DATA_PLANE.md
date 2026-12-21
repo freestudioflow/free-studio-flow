@@ -277,7 +277,11 @@ selected global interval and bound render/encode requirements for each attempt.
 `segments-plan` creates contiguous half-open ranges, explicit attempt limits and
 a shared processing budget. Both `24/1` and `24000/1001` are supported; certified
 control delivery is bounded to the profile's frame limit, at most 96 frames.
-`segments-run --wait` continues unfinished work. After a rejected segment, a new
+`segments-run --wait` continues unfinished work. Use `--max-in-flight 2` to allow
+two outstanding segment requests under the same profile, allocation and group
+budget. The default is one. Each request retains its own submission state and
+verified result. Use the workers' execute reports to confirm actual overlap.
+After a rejected segment, a new
 attempt consumes the original limits; successful segments are revalidated and
 reused. Unknown submissions are reconciled before another attempt is allowed.
 
@@ -559,7 +563,8 @@ the expected events, and the transcript. Listening review remains separate.
 | Existing RunPod Pod | `ssh.profile.json` | Use the Pod's approved SSH endpoint, pinned host key and worker directory. |
 | Existing AWS EC2 instance | `ssh.profile.json` | Use the instance's approved SSH endpoint and worker directory. Configure the object store separately if using versioned S3. |
 
-Create an empty `config` directory, then run `fsf remote templates --out config`.
+Run `fsf remote templates --out config`. It creates a missing directory and
+reports conflicts when the directory already holds files.
 This exports disabled V1 starter profiles. To prepare a V2 request, configure
 the approved recipe digests, store binding, GPU limits, group limits and
 allocation in a V2 profile for the target environment.

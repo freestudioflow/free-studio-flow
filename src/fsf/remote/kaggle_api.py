@@ -90,24 +90,46 @@ def call(value):
         api.kernels_list(mine=True,page_size=1)
         return {"authenticated":True,"reachable":True}
     if operation == "prepare":
+        from fsf.remote.kaggle_native import notebook_bytes, publish_private_dataset
+
         bundle = directory/"request.zip"
         code = "import base64, pathlib, subprocess, sys\n"
         # Only the sealed result belongs in notebook outputs. An isolated venv
         # contains thousands of files and must not become an output dataset.
         code += "root=pathlib.Path('/tmp/fsf-worker');root.mkdir(exist_ok=True)\n"
-        code += "bundle=root/'request.zip';bundle.write_bytes(base64.b64decode("+repr(base64.b64encode(bundle.read_bytes()).decode())+"))\n"
+        inline = "bundle=root/'request.zip';bundle.write_bytes(base64.b64decode("+repr(base64.b64encode(bundle.read_bytes()).decode())+"))\n"
         bootstrap = resources.files("fsf.tools").joinpath("remote_bootstrap.py").read_bytes()
         code += "bootstrap=root/'bootstrap.py';bootstrap.write_bytes(base64.b64decode("+repr(base64.b64encode(bootstrap).decode())+"))\n"
         request = read_json(directory/"request.json")
         code += "subprocess.run([sys.executable,str(bootstrap),'--bundle',str(bundle),'--sha256',"+repr(sha(bundle))+",'--out',str(root/'worker'),'--recipe-digest',"+repr(request["recipe"]["recipe_digest"])+",'--result-out','/kaggle/working/result.zip'],check=True,timeout="+str(value["deadline_seconds"])+")\n"
+        lines=code.splitlines(keepends=True)
+        cell={"cell_type":"code","metadata":{},"execution_count":None,"outputs":[],
+              "source":lines[:2]+[inline]+lines[2:]}
         notebook = {"nbformat":4,"nbformat_minor":5,"metadata":{"kernelspec":{"display_name":"Python 3","language":"python","name":"python3"}},
-            "cells":[{"cell_type":"code","metadata":{},"execution_count":None,"outputs":[],"source":code.splitlines(keepends=True)}]}
+            "cells":[cell]}
+        inline_bytes=notebook_bytes(notebook)
+        limit=1048576
+        datasets=[]
+        if inline_bytes>limit:
+            dataset_slug="fsf-native-"+key[:24]
+            source=owner+"/"+dataset_slug
+            mount=("matches=list(pathlib.Path('/kaggle/input').glob("+repr("**/"+dataset_slug+"/payload.bin")+"))\n"
+                   "if len(matches)!=1 or not matches[0].is_file(): raise RuntimeError('REMOTE_KAGGLE_MOUNT_NOT_UNIQUE_OR_MISSING')\n"
+                   "bundle=matches[0]\n")
+            cell["source"]=lines[:2]+mount.splitlines(keepends=True)+lines[2:]
+            if notebook_bytes(notebook)>limit:
+                raise RemoteError("REMOTE_KAGGLE_NATIVE_INPUT_TOO_LARGE")
+            publish_private_dataset(api,source,bundle,directory)
+            datasets=[source]
         write_json(directory/"worker.ipynb", notebook)
         metadata = {"id":ref,"title":slug,"code_file":"worker.ipynb","language":"python","kernel_type":"notebook",
                     "is_private":True,"enable_gpu":False,"enable_tpu":False,"enable_internet":True,
-                    "dataset_sources":[],"competition_sources":[],"kernel_sources":[]}
+                    "dataset_sources":datasets,"competition_sources":[],"kernel_sources":[]}
         write_json(directory/"kernel-metadata.json", metadata)
-        return {"prepared":True,"is_private":True,"gpu":False}
+        return {"prepared":True,"is_private":True,"gpu":False,
+                "input_transport":"private_dataset" if datasets else "inline",
+                "inline_notebook_bytes":inline_bytes,"notebook_bytes":notebook_bytes(notebook),
+                "inline_limit_bytes":limit}
     if operation == "submit":
         metadata = read_json(directory/"kernel-metadata.json")
         if metadata["is_private"] is not True or metadata["enable_gpu"] is not False:
@@ -167,6 +189,8 @@ def main():
         response = {"ok":True,"result":result}
     except Exception as exc:
         response = {"ok":False,"code":exc.code if isinstance(exc,RemoteError) else "REMOTE_KAGGLE_API_FAILED"}
+        if isinstance(exc,RemoteError) and exc.diagnostic:
+            response["diagnostic"]=exc.diagnostic
     if directory is not None:
         write_json(directory/"provider-response.json",response)
     return 0 if response["ok"] else 2

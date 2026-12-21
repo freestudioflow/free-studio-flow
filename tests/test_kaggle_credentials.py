@@ -104,6 +104,25 @@ def test_host_secret_is_only_resolved_for_scoped_child_environment(tmp_path, mon
     assert "HOST_SYNTHETIC_TOKEN_5000" not in json.dumps(inspect_kaggle_credentials())
 
 
+def test_token_file_child_hides_legacy_sdk_key(tmp_path, monkeypatch):
+    import os
+    from fsf.live.credentials import kaggle_credential_environment
+    secret = "SYNTHETIC_KAGGLE_TOKEN_4500"
+    token_file = tmp_path / "kaggle2.json"
+    token_file.write_text(secret, encoding="utf-8")
+    monkeypatch.setenv("KAGGLE_API_TOKEN", str(token_file))
+    monkeypatch.setenv("KAGGLE_USERNAME", "old-sdk-account")
+    monkeypatch.setenv("KAGGLE_KEY", "OLD_SDK_KEY_VALUE_4000")
+    with kaggle_credential_environment() as env:
+        assert env["KAGGLE_API_TOKEN"] == secret
+        assert "KAGGLE_USERNAME" not in env and "KAGGLE_KEY" not in env
+        assert not (Path(env["KAGGLE_CONFIG_DIR"]) / "kaggle.json").exists()
+        assert env["HOME"] == env["USERPROFILE"] == env["KAGGLE_CONFIG_DIR"]
+    assert "KAGGLE_API_TOKEN" not in env
+    assert os.environ["KAGGLE_KEY"] == "OLD_SDK_KEY_VALUE_4000"
+    assert secret not in json.dumps(inspect_kaggle_credentials())
+
+
 def test_explicit_environment_not_mutated():
     source = {"KAGGLE_CONFIG_DIR": "configured-directory"}
     assert apply_kaggle_config_env(source) == source

@@ -16,14 +16,41 @@ from fsf.remote.native_store import NativeStore,SCHEMA
 from fsf.remote import streaming
 
 
+def http_status(exc):
+    for status in (getattr(getattr(exc, 'response', None), 'status_code', None),
+                   getattr(exc, 'status', None), getattr(exc, 'status_code', None)):
+        if type(status) is int and 100 <= status <= 599:
+            return status
+    return None
+
+
 @contextlib.contextmanager
-def _dataset_phase(code):
+def _dataset_phase(code, phase):
     try:
         yield
-    except RemoteError:
-        raise
-    except Exception:
-        raise RemoteError(code) from None
+    except Exception as exc:
+        details = dict(exc.diagnostic or {}) if isinstance(exc, RemoteError) else {}
+        details.setdefault('phase', phase)
+        status = http_status(exc)
+        if status is not None:
+            details['http_status'] = status
+        raise RemoteError(exc.code if isinstance(exc, RemoteError) else code,
+                          diagnostic=details) from None
+
+
+def notebook_bytes(doc):
+    return len(json.dumps(doc, allow_nan=False, indent=2).encode('utf-8'))
+
+
+def dataset_payload_size(api, ref):
+    with _dataset_phase('REMOTE_KAGGLE_DATASET_VERIFY','verify'):
+        listed=api.dataset_list_files(ref)
+        rows=list(getattr(listed,'files',None) or [])
+        if (getattr(listed,'next_page_token',None) or len(rows)!=1
+                or getattr(rows[0],'name',None)!='payload.bin'):
+            raise RemoteError('REMOTE_KAGGLE_DATASET')
+        size=getattr(rows[0],'total_bytes',None)
+        return getattr(rows[0],'size',-1) if size is None else size
 
 def prepare(request,store,directory):
     """Freeze only this request's inputs, not the entire host staging folder."""
@@ -57,7 +84,7 @@ def prepare(request,store,directory):
             if names!=set(paths) or any(sha(Path(temp)/name)!=sha(folder/name) for name in paths):
                 raise RemoteError('REMOTE_KAGGLE_POLICY')
     doc=notebook(request,bundle)
-    if len(json.dumps(doc).encode())>store.profile['max_inline_notebook_bytes']:
+    if notebook_bytes(doc)>store.profile['max_inline_notebook_bytes']:
         raise RemoteError('REMOTE_KAGGLE_NATIVE_INPUT_TOO_LARGE')
     write_json(directory/'worker.ipynb',doc)
     return doc
@@ -103,7 +130,7 @@ def stage_notebook(request,store,directory):
         if exc.code!='REMOTE_KAGGLE_NATIVE_INPUT_TOO_LARGE':raise
     directory=Path(directory);bundle=directory/'native-input.zip';slug=_payload_slug(request)
     doc=external_notebook(request,sha(bundle),slug)
-    if len(json.dumps(doc).encode())>store.profile['max_inline_notebook_bytes']:
+    if notebook_bytes(doc)>store.profile['max_inline_notebook_bytes']:
         raise RemoteError('REMOTE_KAGGLE_NATIVE_INPUT_TOO_LARGE')
     write_json(directory/'worker.ipynb',doc)
     write_json(directory/'external-payload.json',{'slug':slug,'sha256':sha(bundle),'filename':'payload.bin'})
@@ -161,24 +188,31 @@ def publish_private_dataset(api,ref,bundle,directory,*,limits=None):
         time.sleep(min(delay,remaining))
         delay=min(delay*2,15)
 
-    def dataset_status(*, allow_missing=False):
+    def dataset_status(*, allow_missing=False, creation_grace=0):
         while True:
             try:
                 return api.dataset_status(ref)
             except Exception as exc:
-                status=getattr(exc,'status',None) or getattr(exc,'status_code',None)
-                if allow_missing and status==404:return None
-                if status not in {404,429,500,502,503,504} and not isinstance(exc,TimeoutError):
+                status=http_status(exc)
+                if allow_missing and status in {403,404}:return None
+                if status==403 and creation_grace:
+                    creation_grace-=1
+                elif status not in {404,429,500,502,503,504} and not isinstance(exc,TimeoutError):
                     raise
-                wait()
+                try:wait()
+                except RemoteError as timeout:
+                    raise RemoteError(timeout.code,diagnostic={'http_status':status}) from None
 
-    with _dataset_phase('REMOTE_KAGGLE_DATASET_READY'):
-        existing=dataset_status(allow_missing=True)
     creation=Path(directory)/'external-dataset-created.json'
     identity={'ref':ref,'sha256':sha(bundle)}
     if creation.exists() and read_json(creation)!=identity:
         raise RemoteError('REMOTE_KAGGLE_DATASET')
-    if existing is None and not creation.exists():
+    already_created=creation.exists()
+    with _dataset_phase('REMOTE_KAGGLE_DATASET_READY',
+                        'status_after_create' if already_created else 'status_before_create'):
+        existing=dataset_status(allow_missing=not already_created)
+    created_now=existing is None and not already_created
+    if created_now:
         folder=Path(directory)/'external-dataset'
         if folder.exists():shutil.rmtree(folder)
         folder.mkdir()
@@ -186,32 +220,26 @@ def publish_private_dataset(api,ref,bundle,directory,*,limits=None):
         write_json(folder/'dataset-metadata.json',{'title':ref.split('/',1)[1],'id':ref,
             'licenses':[{'name':'other'}],'isPrivate':True,
             'description':'Private execution payload. Each included file retains its existing ownership and license. No public redistribution rights are granted by this transport metadata.'})
-        with _dataset_phase('REMOTE_KAGGLE_DATASET_CREATE'):
+        with _dataset_phase('REMOTE_KAGGLE_DATASET_CREATE','create'):
             created=api.dataset_create_new(str(folder),public=False,quiet=True,convert_to_csv=False)
             if getattr(created,'error',None):raise RemoteError('REMOTE_KAGGLE_DATASET_CREATE')
         write_json(creation,identity)
-    with _dataset_phase('REMOTE_KAGGLE_DATASET_READY'):
+    with _dataset_phase('REMOTE_KAGGLE_DATASET_READY','status_after_create'):
         while True:
-            state=str(dataset_status()).lower()
+            state=str(dataset_status(creation_grace=2 if created_now else 0)).lower()
+            created_now=False
             if state=='ready':break
             if state in {'error','failed'}:
                 raise RemoteError('REMOTE_KAGGLE_DATASET_READY')
             wait()
-    if existing is not None and limits is None:
-        listed=api.dataset_list_files(ref);rows=list(getattr(listed,'files',None) or [])
-        if (len(rows)!=1 or getattr(rows[0],'name',None)!='payload.bin'
-                or int(getattr(rows[0],'size',-1))!=bundle.stat().st_size):
-            raise RemoteError('REMOTE_KAGGLE_DATASET')
+    if existing is not None and limits is None and dataset_payload_size(api,ref)!=bundle.stat().st_size:
+        raise RemoteError('REMOTE_KAGGLE_DATASET', diagnostic={'phase':'verify'})
     meta_dir=Path(directory)/'external-metadata';meta_dir.mkdir(exist_ok=True)
-    with _dataset_phase('REMOTE_KAGGLE_DATASET_VERIFY'):
+    with _dataset_phase('REMOTE_KAGGLE_DATASET_VERIFY','verify'):
         api.dataset_metadata(ref,str(meta_dir))
     if _private_flag(read_json(meta_dir/'dataset-metadata.json')) is not True:raise RemoteError('REMOTE_KAGGLE_POLICY')
     if limits is not None:
-        with _dataset_phase('REMOTE_KAGGLE_DATASET_VERIFY'):
-            listed=api.dataset_list_files(ref);rows=list(getattr(listed,'files',None) or [])
-        if len(rows)!=1 or getattr(rows[0],'name',None)!='payload.bin':
-            raise RemoteError('REMOTE_KAGGLE_DATASET')
-        size=getattr(rows[0],'size',-1)
+        size=dataset_payload_size(api,ref)
         if type(size) is not int or size not in (-1,bundle.stat().st_size):
             raise RemoteError('REMOTE_KAGGLE_DATASET')
         identity=verify_dataset_file(api,ref,bundle,limits)
@@ -320,7 +348,10 @@ def call(value):
             publish_private_dataset(api,source,directory/'native-input.zip',directory,limits=request.get('limits'))
             expected['dataset_sources']=[source]
         write_json(directory/'kernel-metadata.json',expected)
-        return {'prepared':True,'gpu':request['policy']['gpu'],'verified_execution':False,'data_plane':'kaggle_native_v1'}
+        return {'prepared':True,'gpu':request['policy']['gpu'],'verified_execution':False,
+                'data_plane':'kaggle_native_v1','input_transport':'private_dataset' if source else 'inline',
+                'notebook_bytes':(directory/'worker.ipynb').stat().st_size,
+                'inline_limit_bytes':store.profile['max_inline_notebook_bytes']}
     if operation=='submit':
         source=dataset_source(request,owner,directory)
         if source:expected['dataset_sources']=[source]
@@ -388,7 +419,10 @@ def main():
     try:
         with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):result=call(value)
         reply={'ok':True,'result':result}
-    except Exception as exc:reply={'ok':False,'code':exc.code if isinstance(exc,RemoteError) else 'REMOTE_KAGGLE_API_FAILED'}
+    except Exception as exc:
+        reply={'ok':False,'code':exc.code if isinstance(exc,RemoteError) else 'REMOTE_KAGGLE_API_FAILED'}
+        if isinstance(exc,RemoteError) and exc.diagnostic:
+            reply['diagnostic']=exc.diagnostic
     write_json(directory/'provider-v2-response.json',reply)
     return 0 if reply['ok'] else 2
 

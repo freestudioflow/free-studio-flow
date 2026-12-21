@@ -52,6 +52,23 @@ def test_failure_third_segment_only_retries_third(tmp_path):
     assert len(driver.calls)==5
 
 
+def test_parallel_capacity_survives_restart_without_resubmission(tmp_path):
+    class PendingDriver(Driver):
+        def observe(self,request):
+            return {'status':'running','provider_status':'running'}
+
+    value=plan()
+    first=PendingDriver()
+    assert run(value,state_root=tmp_path,driver=first,max_in_flight=2)['attempt_count']==2
+    assert first.calls==[('segment_0001',1),('segment_0002',1)]
+    restarted=PendingDriver()
+    assert run(value,state_root=tmp_path,driver=restarted,max_in_flight=2)['status']=='running'
+    assert restarted.calls==[]
+    remaining=Driver()
+    assert run(value,state_root=tmp_path,driver=remaining,max_in_flight=2)['status']=='completed'
+    assert remaining.calls==[('segment_0003',1),('segment_0004',1)]
+
+
 def test_pause_checkpoint_then_new_parent_resumes(tmp_path):
     value=plan();driver=Driver();driver.pause_after='segment_0001';driver.root=tmp_path
     assert run(value,state_root=tmp_path,driver=driver)['status']=='paused'
@@ -141,3 +158,42 @@ def test_cli_explicit_segment_limits_and_duplicate_rejection(tmp_path,monkeypatc
     assert captured[-1]['budget_seconds']==3000 and captured[-1]['end_frame']==96
     assert main(args+['--budget-seconds','3000','--budget-seconds','3000'])!=0
     assert len(captured)==1
+
+
+def test_destinations_bind_each_segment_and_reject_foreign_profiles(tmp_path,monkeypatch):
+    from fsf.remote.segment_driver import BlenderSegmentDriver,load_destinations
+    value=plan()
+    profiles={}
+    for segment,name,store in (
+        (value['segments'][0]['segment_id'],'cpu','jobs/cpu/'),
+        (value['segments'][1]['segment_id'],'gpu-b','jobs/gpu-b/'),
+    ):
+        profiles[segment]={'profile_id':name,'transport':'ssh','store_binding':{'input_prefix':store}}
+        (tmp_path/f'{name}.json').write_text(__import__('json').dumps(profiles[segment]),encoding='utf-8')
+    # The other two segments stay on the default profile so a partial map is rejected.
+    document={'schema_version':'fsf_segment_destinations_v1','profiles':{
+        value['segments'][0]['segment_id']:'cpu.json',value['segments'][1]['segment_id']:'gpu-b.json'}}
+    path=tmp_path/'destinations.json'
+    path.write_text(__import__('json').dumps(document),encoding='utf-8')
+    with pytest.raises(RemoteError,match='REMOTE_SEGMENT_MAPPING'):
+        load_destinations(path,value)
+    for segment in value['segments'][2:]:
+        document['profiles'][segment['segment_id']]='cpu.json'
+    path.write_text(__import__('json').dumps(document),encoding='utf-8')
+    path.with_name('escape.json').write_text(__import__('json').dumps({
+        'schema_version':'fsf_segment_destinations_v1',
+        'profiles':{segment['segment_id']:'../cpu.json' for segment in value['segments']}}),encoding='utf-8')
+    with pytest.raises(RemoteError,match='REMOTE_SEGMENT_MAPPING'):
+        load_destinations(path.with_name('escape.json'),value)
+    loaded=load_destinations(path,value)
+    (tmp_path/'state').mkdir()
+    driver=BlenderSegmentDriver({},profile=profiles[value['segments'][0]['segment_id']],store=object(),
+        store_config='unused',state_root=tmp_path/'state',destinations=loaded)
+    seen=[]
+    monkeypatch.setattr('fsf.remote.segment_driver.submit',lambda request,**kwargs:seen.append(kwargs['profile']['profile_id']) or {'status':'submitted'})
+    for segment in value['segments'][:2]:
+        driver.submit({'profile_id':loaded[segment['segment_id']]['profile_id'],'segment':segment,'request_digest':'ab'})
+    assert seen==['cpu','gpu-b']
+    assert driver.profile['profile_id']=='cpu'
+    with pytest.raises(RemoteError,match='REMOTE_SEGMENT_MAPPING'):
+        driver.submit({'profile_id':'cpu','segment':value['segments'][1],'request_digest':'cd'})

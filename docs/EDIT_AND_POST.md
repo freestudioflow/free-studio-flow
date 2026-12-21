@@ -191,6 +191,14 @@ The latter counts post-renderer FFmpeg calls, including its version query;
 Media QC's own probe/filter processes are separate. Resume still rechecks
 sources and tool version even when all four post steps are reused.
 
+### Keep original clip audio
+
+For a simple edit with source sound, plan with `fsf edit plan edit.json --out
+post-plan.json --audio keep` and execute with the same source bindings you used
+for the edit. Return the playable delivery alongside its receipt. For a
+versioned mix that explicitly uses the clip's own audio, choose `clip_original`
+and use the audio workflow below.
+
 Without `audio_mix`, audio options retain, remove or require the source audio,
 padding missing audio with silence when needed for concatenation. An explicitly
 disabled mix uses this same source-audio path. Post-production does not render

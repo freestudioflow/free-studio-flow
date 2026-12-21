@@ -93,6 +93,24 @@ def inspect_kaggle_credentials() -> dict[str, Any]:
             "error": None if configured else "Kaggle credentials are not configured or the binding is invalid"}
 
 
+def _resolved_token(env):
+    """Read a token value. A path entry contains only the key, never a legacy document."""
+    token = env.get("KAGGLE_API_TOKEN", "").strip()
+    if token:
+        try:
+            if len(token) < 1024 and Path(token).is_file():
+                token = _read_file(Path(token)) or ""
+        except (OSError, ValueError):
+            token = ""
+        return token.strip() if isinstance(token, str) else ""
+    home = Path(env.get("USERPROFILE") or env.get("HOME") or str(Path.home()))
+    for name in ("access_token", "access_token.txt"):
+        token = _read_file(home / ".kaggle" / name)
+        if token and _valid_token(token.strip()):
+            return token.strip()
+    return ""
+
+
 def apply_kaggle_config_env(env: dict[str, str] | None = None) -> dict[str, str]:
     """Resolve privately without changing the supplied environment."""
     resolved = os.environ.copy() if env is None else env.copy()
@@ -110,6 +128,22 @@ def kaggle_credential_environment():
     env = apply_kaggle_config_env()
     binding_file = env.get("FSF_KAGGLE_CREDENTIAL_BINDING_FILE")
     if not binding_file:
+        source, configured, _directory = _discover(env)
+        if configured and str(source).startswith("token"):
+            from fsf.remote.contracts import RemoteError
+            token = _resolved_token(env)
+            if not _valid_token(token):
+                raise RemoteError("REMOTE_AUTH_MISSING")
+            # An explicit access token must not fall through to a legacy SDK key.
+            with tempfile.TemporaryDirectory(prefix="fsf-kaggle-auth-") as home:
+                for name in ("KAGGLE_USERNAME", "KAGGLE_KEY", "KAGGLE_API_V1_TOKEN"):
+                    env.pop(name, None)
+                env.update(HOME=home, USERPROFILE=home, KAGGLE_CONFIG_DIR=home, KAGGLE_API_TOKEN=token)
+                try:
+                    yield env
+                finally:
+                    env.pop("KAGGLE_API_TOKEN", None)
+            return
         yield env
         return
     from fsf.core.edit_store import read_json
@@ -133,3 +167,4 @@ def kaggle_credential_environment():
                 yield env
             finally:
                 env.pop("KAGGLE_API_TOKEN", None)
+        return

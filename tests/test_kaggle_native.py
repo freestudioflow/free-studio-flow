@@ -196,7 +196,7 @@ def test_existing_native_notebook_is_bound_to_exact_new_version(native,monkeypat
 def test_oversize_native_input_uses_private_dataset(native,monkeypatch):
     import base64,shutil
     from fsf.remote.contracts import sha
-    from fsf.remote.kaggle_native import call,external_notebook,notebook,prepare
+    from fsf.remote.kaggle_native import call,external_notebook,notebook,notebook_bytes,prepare
     root,store,profile,request=native
     profile=copy.deepcopy(profile);profile['transport']='kaggle'
     profile['settings']={'accelerator':'NvidiaTeslaT4','owner_env':'SYNTHETIC_KAGGLE_OWNER'}
@@ -206,8 +206,8 @@ def test_oversize_native_input_uses_private_dataset(native,monkeypatch):
     with pytest.raises(RemoteError,match='REMOTE_KAGGLE_NATIVE_INPUT_TOO_LARGE'):prepare(request,store,directory)
     bundle=directory/'native-input.zip'
     slug='fsf-native-'+request['request_digest'][:20]
-    inline=len(json.dumps(notebook(request,bundle)).encode())
-    external=len(json.dumps(external_notebook(request,sha(bundle),slug)).encode())
+    inline=notebook_bytes(notebook(request,bundle))
+    external=notebook_bytes(external_notebook(request,sha(bundle),slug))
     assert external<inline
     limit=min(inline-1, inline_cap)
     assert 1024<=limit and external<=limit<inline
@@ -221,7 +221,7 @@ def test_oversize_native_input_uses_private_dataset(native,monkeypatch):
         def dataset_status(self,dataset,format=None):
             if 'ref' not in published:
                 error=RuntimeError('absent')
-                error.status=404
+                error.response=SimpleNamespace(status_code=403)
                 raise error
             return 'ready'
         def dataset_create_new(self,folder,public=False,quiet=True,convert_to_csv=True,dir_mode='skip',ignore_patterns=None):
@@ -234,6 +234,9 @@ def test_oversize_native_input_uses_private_dataset(native,monkeypatch):
         def dataset_metadata(self,dataset,path):
             Path(path).mkdir(parents=True,exist_ok=True)
             (Path(path)/'dataset-metadata.json').write_text(json.dumps({'isPrivate':True}),encoding='utf-8')
+        def dataset_list_files(self,dataset):
+            return SimpleNamespace(files=[SimpleNamespace(name='payload.bin',
+                                                           total_bytes=bundle.stat().st_size)])
     monkeypatch.setitem(sys.modules,'kaggle.api.kaggle_api_extended',SimpleNamespace(KaggleApi=API))
     monkeypatch.setenv('SYNTHETIC_KAGGLE_OWNER','synthetic-owner')
     value={'operation':'prepare','request':request,'profile':profile,'directory':str(directory),'store_config':str(store_path)}
@@ -244,6 +247,7 @@ def test_oversize_native_input_uses_private_dataset(native,monkeypatch):
     meta=json.loads((directory/'kernel-metadata.json').read_text(encoding='utf-8'))
     assert meta['dataset_sources']==['synthetic-owner/'+slug] and meta['is_private'] is True
     assert published['folder']
+    assert call(value)['input_transport']=='private_dataset'
 
 
 def test_external_notebook_mounts_nested_private_dataset(tmp_path):
@@ -270,3 +274,55 @@ def test_external_notebook_mounts_nested_private_dataset(tmp_path):
     with pytest.raises(SystemExit) as failure:
         exec(body, {})
     assert failure.value.code == 2
+
+
+def test_dataset_denial_after_create_keeps_marker_and_never_recreates(tmp_path, monkeypatch):
+    from requests import HTTPError, Response
+    from fsf.remote.kaggle_native import publish_private_dataset
+
+    bundle=tmp_path/'payload.zip'
+    bundle.write_bytes(b'payload')
+    calls=[]
+    monkeypatch.setattr('fsf.remote.kaggle_native.time.sleep',lambda seconds: None)
+
+    class API:
+        def dataset_status(self, ref):
+            response=Response()
+            response.status_code=403
+            raise HTTPError(response=response)
+
+        def dataset_create_new(self, folder, **kwargs):
+            assert kwargs['public'] is False
+            calls.append('create')
+            return SimpleNamespace(error=None)
+
+    for _ in range(2):
+        with pytest.raises(RemoteError, match='REMOTE_KAGGLE_DATASET_READY') as error:
+            publish_private_dataset(API(),'fixture-owner/private-fixture',bundle,tmp_path)
+        assert error.value.diagnostic=={'phase':'status_after_create','http_status':403}
+    assert calls==['create']
+
+
+def test_legacy_notebook_spills_oversize_bundle_before_kernel_submission(tmp_path, monkeypatch):
+    from fsf.remote import kaggle_api, kaggle_native
+
+    class API:
+        config_values={'username':'fixture-owner'}
+
+        def authenticate(self):
+            pass
+
+    calls=[]
+    monkeypatch.setitem(sys.modules,'kaggle.api.kaggle_api_extended',SimpleNamespace(KaggleApi=API))
+    monkeypatch.setenv('FSF_TEST_KAGGLE_OWNER','fixture-owner')
+    monkeypatch.setattr(kaggle_native,'publish_private_dataset',
+                        lambda api, ref, bundle, directory: calls.append((ref, bundle.stat().st_size)))
+    (tmp_path/'request.zip').write_bytes(b'x'*800000)
+    (tmp_path/'request.json').write_text(json.dumps({'recipe':{'recipe_digest':'a'*64}}))
+    result=kaggle_api.call({'operation':'prepare','request_digest':'c'*64,'directory':str(tmp_path),
+                            'settings':{'owner_env':'FSF_TEST_KAGGLE_OWNER'},'deadline_seconds':60})
+    assert result['input_transport']=='private_dataset'
+    assert result['notebook_bytes']==(tmp_path/'worker.ipynb').stat().st_size
+    assert result['notebook_bytes']<=result['inline_limit_bytes']<result['inline_notebook_bytes']
+    meta=json.loads((tmp_path/'kernel-metadata.json').read_text())
+    assert meta['is_private'] and meta['dataset_sources']==[calls[0][0]]

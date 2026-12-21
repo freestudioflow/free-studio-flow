@@ -109,7 +109,7 @@ class V2Adapter:
             base['schema_version']='fsf_remote_profile_v1'
             LocalAdapter(base).prepare(None,None,None)
         elif self.profile['transport']=='ssh':self._ssh().prepare(None,None,None)
-        else:self._kaggle('prepare',request,locator,directory)
+        else:return self._kaggle('prepare',request,locator,directory)
 
     def _ssh(self):
         from fsf.remote.transports import SshAdapter
@@ -132,23 +132,31 @@ class V2Adapter:
             result=run_safe_subprocess([sys.executable,'-m','fsf.remote.kaggle_native' if native else 'fsf.remote.kaggle_v2_api',str(directory/'provider-v2-call.json')],
                 env=env,inherit_env=False,timeout_seconds=300 if native else 120,output_limit_bytes=16*1024*1024)
             code='REMOTE_KAGGLE_API_FAILED'
+            diagnostic=None
             reply=None
             if not result.timed_out and result.returncode in (0,2):
                 try:
                     reply=read_json(response)
                 except (ValueError,OSError):
                     pass
-                if (isinstance(reply,dict) and set(reply)=={'ok','code'} and reply['ok'] is False
-                        and isinstance(reply['code'],str)
+                if (isinstance(reply,dict) and set(reply)<={'ok','code','diagnostic'} and reply.get('ok') is False
+                        and isinstance(reply.get('code'),str)
                         and re.fullmatch(r'(?:REMOTE|STREAM|API)_[A-Z0-9_]{1,95}',reply['code'])):
                     code=reply['code']
+                    details=reply.get('diagnostic')
+                    if native and isinstance(details,dict) and details.get('phase') in {
+                            'status_before_create','create','status_after_create','verify'}:
+                        diagnostic={'phase':details['phase']}
+                        status=details.get('http_status')
+                        if type(status) is int and 100<=status<=599:
+                            diagnostic['http_status']=status
             success=(result.returncode==0 and not result.timed_out and isinstance(reply,dict)
                      and reply.get('ok') is True and 'result' in reply)
             record(directory,request_id=request['request_digest'],phase=operation,started_at=started,started_clock=clock,
                    operation_status='succeeded' if success else 'failed',
                    submission_status='unknown' if operation=='submit' else 'not_attempted',result=result,env=env,
                    code=None if success else code)
-        if not success:raise RemoteError(code)
+        if not success:raise RemoteError(code,diagnostic=diagnostic)
         return reply['result']
 
     def fetch_into_store(self,request,remote,directory):
@@ -191,7 +199,7 @@ class V2Adapter:
             *(['--local-runtime-network'] if network else [])],
             env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name=='nt' else 0,start_new_session=os.name!='nt')
-        return {'pid':process.pid,'request_digest':key}
+        return {'pid':process.pid,'request_digest':key,'launched_at':time.time()}
 
     def status(self,request,remote,directory):
         if self.profile['transport']=='command':return self._command('status',request,None,directory,remote)
@@ -207,6 +215,8 @@ class V2Adapter:
                 value=read_json(path)
                 if value['request_digest']!=request['request_digest']:raise RemoteError('REMOTE_ARTIFACT_IDENTITY')
                 return value['status']
+            if remote.get('pid') and time.time()-remote.get('launched_at',0)<15:
+                return 'queued'
         # FSF2's durable result is authoritative for completion; scheduling
         # acceptance alone is not provider completion evidence.
         return 'unknown'

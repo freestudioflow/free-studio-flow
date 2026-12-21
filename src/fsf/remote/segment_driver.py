@@ -36,14 +36,47 @@ def compile_segments(template,*,group_id,clock,start_frame,end_frame,segment_fra
         generation=generation_binding(template),encoder_digest=digest(template['recipe']['execution_requirements']['encode']),budget_seconds=budget_seconds)
 
 
+def load_destinations(path,plan):
+    """Bind every segment to one operator profile. Paths stay relative to the map."""
+    document=read_json(path)
+    mapping=document.get('profiles') if document.get('schema_version')=='fsf_segment_destinations_v1' else None
+    expected=[segment['segment_id'] for segment in plan['segments']]
+    if not isinstance(mapping,dict) or set(mapping)!=set(expected):raise RemoteError('REMOTE_SEGMENT_MAPPING')
+    base=Path(path).resolve().parent
+    loaded={}
+    for segment_id in expected:
+        name=mapping[segment_id]
+        relative=Path(name)
+        if not isinstance(name,str) or relative.is_absolute() or '..' in relative.parts or not name:
+            raise RemoteError('REMOTE_SEGMENT_MAPPING')
+        loaded[segment_id]=read_json(base/relative)
+    return loaded
+
+
 class BlenderSegmentDriver:
-    def __init__(self,template,*,profile,store,store_config,state_root,adapter=None):
+    def __init__(self,template,*,profile,store,store_config,state_root,adapter=None,destinations=None):
         self.template=template;self.profile=profile;self.store=store;self.store_config=store_config
+        self.destinations=destinations or {}
         self.root=_root(state_root);self.adapter=adapter
         self.dispatch_root=self.root/'dispatches';self.dispatch_root.mkdir(exist_ok=True)
         self.transfer=self.root/'transfers';self.transfer.mkdir(exist_ok=True)
 
+    def _profile_for(self,segment_id):
+        return self.destinations.get(segment_id,self.profile)
+
+    def _bind(self,request):
+        selected=self._profile_for(request['segment']['segment_id'])
+        if selected.get('profile_id')!=request.get('profile_id'):raise RemoteError('REMOTE_SEGMENT_MAPPING')
+        return selected
+
     def prepare(self,plan,segment,attempt,remaining):
+        chosen=self._profile_for(segment['segment_id'])
+        previous=self.profile
+        self.profile=chosen
+        try:return self._prepare(plan,segment,attempt,remaining)
+        finally:self.profile=previous
+
+    def _prepare(self,plan,segment,attempt,remaining):
         if generation_binding(self.template)!=plan['generation']:raise RemoteError('REMOTE_SEGMENT_MAPPING')
         from fsf.remote.v2 import validate_profile,validate_recipe
         from fsf.remote.gpu import authorize_gpu
@@ -83,15 +116,21 @@ class BlenderSegmentDriver:
             return seal(result,'request_digest')
         finally:shutil.rmtree(scratch)
 
+    def _call(self,request,function):
+        previous=self.profile
+        self.profile=self._bind(request)
+        try:return function()
+        finally:self.profile=previous
+
     def submit(self,request):
-        return submit(request,profile=self.profile,store=self.store,state_root=self.dispatch_root,store_config=self.store_config,adapter=self.adapter)
+        return self._call(request,lambda:submit(request,profile=self.profile,store=self.store,state_root=self.dispatch_root,store_config=self.store_config,adapter=self.adapter))
 
     def observe(self,request):
-        return update(request['request_digest'],profile=self.profile,store=self.store,state_root=self.dispatch_root,store_config=self.store_config,adapter=self.adapter)
+        return self._call(request,lambda:update(request['request_digest'],profile=self.profile,store=self.store,state_root=self.dispatch_root,store_config=self.store_config,adapter=self.adapter))
 
     def accept(self,request,plan,segment,attempt):
-        summary=update(request['request_digest'],profile=self.profile,store=self.store,state_root=self.dispatch_root,
-            store_config=self.store_config,action='fetch',adapter=self.adapter)
+        summary=self._call(request,lambda:update(request['request_digest'],profile=self.profile,store=self.store,state_root=self.dispatch_root,
+            store_config=self.store_config,action='fetch',adapter=self.adapter))
         directory=self.dispatch_root/request['request_digest']/'accepted'
         candidates=[]
         import zipfile
@@ -130,7 +169,7 @@ class BlenderSegmentDriver:
         """Reuse verified render evidence, never label an old encode as new."""
         from fsf.remote.v2 import validate_profile,check_authorization
         from fsf.remote.gpu import authorize_gpu
-        current=validate_profile(self.profile,self.store)
+        current=validate_profile(self._bind(request),self.store)
         if (not current['authorized'] or self.template['recipe']['recipe_digest'] not in current['approved_recipes']
                 or generation_binding(self.template)!=plan['generation']
                 or request['segment']['generation_digest']!=plan['generation_digest']

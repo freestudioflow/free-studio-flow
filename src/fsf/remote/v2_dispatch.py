@@ -19,7 +19,10 @@ def _save(path,value):
 
 
 def summary(ledger):
-    return {k:ledger[k] for k in ('request_digest','status','provider_status','submitted_count','result_digest')}
+    result={k:ledger[k] for k in ('request_digest','status','provider_status','submitted_count','result_digest')}
+    if 'preparation' in ledger:
+        result['preparation']=ledger['preparation']
+    return result
 
 
 def submit(request,*,profile,store,state_root,store_config,adapter=None):
@@ -66,7 +69,10 @@ def submit(request,*,profile,store,state_root,store_config,adapter=None):
         locator=store.put(directory/'request.json',artifact_id='dispatch_request',
             key=request['store_binding']['input_prefix']+key+'/request.json',role='data',media_type='application/json',state_root=directory)
         ledger['locator']=locator;_save(directory/'ledger.json',ledger)
-        adapter.prepare(request,locator,directory)
+        preparation=adapter.prepare(request,locator,directory)
+        if isinstance(preparation,dict) and preparation.get('data_plane')=='kaggle_native_v1':
+            ledger['preparation']={k:preparation[k] for k in
+                ('input_transport','notebook_bytes','inline_limit_bytes') if k in preparation}
         if time.time()>expires_at:raise RemoteError('REMOTE_REQUEST_EXPIRED')
         from fsf.remote.budget import reserve
         reserve(profile,request,owner=root)

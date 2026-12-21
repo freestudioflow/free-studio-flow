@@ -12,7 +12,26 @@ remain `prodocux==0.3.0rc7`, `pdx-artifact-engine==0.3.0a8`, and
 `pdx-adapter-media==0.2.0a3`. Do not publish a stable `0.1.0` until those
 pins leave rc/a.
 
-## Release notes (0.1.0rc18 candidate)
+## Release notes (0.1.0rc19 candidate)
+
+- Kaggle private dataset dispatch handles missing-dataset responses and
+  reports the failed phase and HTTP status. Oversized legacy notebooks use
+  a private dataset with a small bootstrap. Access-token execution isolates
+  legacy credentials.
+- Segmented jobs can opt into more than one in-flight request, with optional
+  per-segment worker profiles. A two-worker local CPU run verified overlapping
+  execution, idempotent dispatch and frame-exact assembly. Live multi-GPU
+  execution remains outside this release's verified scope.
+- Agent capabilities describe executable routes and adapter requirements.
+  Doctor reports disabled profiles and missing Blender EGL, and the quick
+  start leads directly to a local clip and its verification receipt.
+- The candidate recording replay verifies reference analysis and draft
+  comparison, director measurements, original-audio post-production, and
+  production asset packs. Its preview evidence uses a separately pinned wheel.
+- Full platform runs, the continuous-shot matrix and the feature-length
+  run are scheduled for RC20.
+
+## Release notes (0.1.0rc18)
 
 The candidate review bundle lists the wheel and sdist sizes and SHA-256
 digests alongside the artifacts. The final release publishes its own artifact
@@ -31,8 +50,8 @@ manifest after rebuilding from the approved commit.
 - The PDX Local AI example verifies citations and access denial through a
   pending human review. Publication and later recall need operator approval.
 - Kaggle, RunPod and AWS EC2 have starter routes and offline static evidence.
-  Live platform runs, the continuous-shot matrix and the feature-length run
-  are scheduled for RC19.
+  Full platform runs, the continuous-shot matrix and the feature-length run
+  are scheduled for RC20.
 
 ## Release notes (0.1.0rc17)
 
