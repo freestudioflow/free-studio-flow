@@ -12,7 +12,23 @@ remain `prodocux==0.3.0rc7`, `pdx-artifact-engine==0.3.0a8`, and
 `pdx-adapter-media==0.2.0a3`. Do not publish a stable `0.1.0` until those
 pins leave rc/a.
 
-## Release notes (0.1.0rc19 candidate)
+## Release notes (0.1.0rc20 candidate)
+
+- A single FSF skill source generates the Codex repository skill and the
+  Claude and Codex marketplace plugins. CI checks that generated files match
+  their source. The getting-started guide covers all three installation
+  routes, including skills.sh.
+- Explicit media bootstrap allows up to five minutes to download and
+  install FFmpeg and FFprobe. The offline first run still works with
+  already installed tools.
+- Public discovery and installation from the public repository are tracked
+  separately. Full platform runs, the continuous-shot matrix and the
+  feature-length run move to RC21.
+
+## Release notes (0.1.0rc19)
+
+Version `0.1.0rc19` is published from tag `v0.1.0rc19` at commit
+`424c3ddd3585638536b69ee8aaad8e6bb9d90fd7`.
 
 - Kaggle private dataset dispatch handles missing-dataset responses and
   reports the failed phase and HTTP status. Oversized legacy notebooks use

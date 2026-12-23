@@ -152,11 +152,40 @@ invalidation. Real jobs require an authorized human reviewer.
 | Private Kaggle CPU & live gate (`live-check`) | Interface & CPU tested | GPU submit opt-in (`FSF_KAGGLE_SUBMIT=1`); Secrets auto-mount & >64 MiB GPU limits pending |
 | Neural long takes, L40S/B300 hardware, formal 120m A/V, human perceptual QC | Pending | Not certified by synthetic demo or technical conformance |
 
+### Install the FSF skill
+
+Start from the public [Free Studio Flow repository](https://github.com/freestudioflow/free-studio-flow)
+and choose the route for your agent. Use this section from the revision that
+contains the marketplace files.
+
+**skills.sh** (Node.js and npm required):
+
+```bash
+npx skills add freestudioflow/free-studio-flow --skill fsf
+```
+
+**Claude Code**:
+
+```bash
+claude plugin marketplace add freestudioflow/free-studio-flow
+claude plugin install free-studio-flow@free-studio-flow
+```
+
+**Codex**:
+
+```bash
+codex plugin marketplace add freestudioflow/free-studio-flow
+codex plugin add free-studio-flow@free-studio-flow
+```
+
+In Codex desktop you can also select the Free Studio Flow marketplace in
+the Plugins Directory. A Codex session opened in a clone can discover
+the repo-local `fsf` skill.
+
 ### Agent entry point
 
-The repository provides an [FSF skill](../skills/fsf/SKILL.md). Register it
-through the host's skill discovery mechanism. In an isolated Python
-environment, install the latest compatible published version:
+Once the agent can see the [FSF skill](../skills/fsf/SKILL.md), install the CLI
+in an isolated Python environment. Use the same environment for every command:
 
 ```bash
 python -m pip install --upgrade --pre free-studio-flow
@@ -176,6 +205,10 @@ and weights are verified separately for production jobs.
 If doctor reports missing FFmpeg, add installed media tools to PATH or run
 `fsf agent doctor --bootstrap-media` to allow a bounded download. The equivalent
 option on first-run performs setup and renders the example in that command.
+
+To test the error contract, run `fsf agent first-run --quality unsupported`.
+Expect exit code 2 and JSON with `AGENT_ARGUMENT_INVALID`, `next_steps`,
+and `retry`.
 
 After the first run, play `<job-dir>/assembled_timeline.mp4` and run
 `fsf verify --job <job-dir>`. Return the playable file and its technical

@@ -207,5 +207,5 @@ def test_agent_media_setup_is_explicit(monkeypatch, capsys):
     assert calls == []
     capsys.readouterr()
     assert main(["agent", "doctor", "--bootstrap-media"]) == 1
-    assert calls == [90]
+    assert calls == [300]
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "AGENT_MEDIA_BOOTSTRAP_FAILED"

@@ -1,0 +1,22 @@
+{
+  "name": "free-studio-flow",
+  "owner": {
+    "name": "Free Studio Flow"
+  },
+  "description": "Install Free Studio Flow, check the environment, and run the offline first-run demo that produces a playable MP4 with verifiable receipts.",
+  "plugins": [
+    {
+      "name": "free-studio-flow",
+      "source": "./plugins/free-studio-flow",
+      "description": "Install Free Studio Flow, check the environment, and run the offline first-run demo that produces a playable MP4 with verifiable receipts.",
+      "version": "0.1.0",
+      "license": "Apache-2.0",
+      "keywords": [
+        "ai-agents",
+        "video-generation",
+        "agent-skills",
+        "workflow-orchestration"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "free-studio-flow",
+  "version": "0.1.0",
+  "description": "Install Free Studio Flow, check the environment, and run the offline first-run demo that produces a playable MP4 with verifiable receipts.",
+  "author": {
+    "name": "FSF Team"
+  },
+  "homepage": "https://github.com/freestudioflow/free-studio-flow",
+  "repository": "https://github.com/freestudioflow/free-studio-flow",
+  "license": "Apache-2.0",
+  "keywords": [
+    "ai-agents",
+    "video-generation",
+    "agent-skills",
+    "workflow-orchestration"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Free Studio Flow",
+        "shortDescription": "Auditable AI video production for agents, sealed with receipts",
+        "developerName": "Free Studio Flow",
+        "category": "Productivity"
+      },
+      "requires_local_executor": true
+    }
+  }
+}

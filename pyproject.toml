@@ -4,16 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "free-studio-flow"
-version = "0.1.0rc19"
-description = "AI-native film factory and Studio flows on top of ProDocuX contracts"
+version = "0.1.0rc20"
+description = "Video production workflows for AI agents, with playable output and verification receipts"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "FSF Team" }]
-keywords = ["film", "studio", "prodocux", "kaggle", "video"]
+keywords = ["film", "video-generation", "ai-agents", "agent-skills", "workflow-orchestration"]
 classifiers = [
     "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Topic :: Multimedia :: Video",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
 ]
@@ -49,6 +51,7 @@ fsf = "fsf.cli.main:main"
 
 [project.urls]
 Homepage = "https://github.com/freestudioflow/free-studio-flow"
+Documentation = "https://github.com/freestudioflow/free-studio-flow/blob/main/docs/GETTING_STARTED.md"
 Repository = "https://github.com/freestudioflow/free-studio-flow"
 Issues = "https://github.com/freestudioflow/free-studio-flow/issues"
 Releases = "https://github.com/freestudioflow/free-studio-flow/releases"

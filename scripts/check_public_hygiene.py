@@ -17,6 +17,15 @@ ROOT = Path(__file__).resolve().parents[1]
 # Exact files. Everything else at the repo root or under docs/compatibility
 # is extra unless listed here. Matches labs INCLUDE_FILES, not a folder dump.
 PUBLIC_FILES = {
+    ".agents/plugins/marketplace.json",
+    ".agents/skills/fsf/SKILL.md",
+    ".claude-plugin/marketplace.json",
+    "plugins/free-studio-flow/.claude-plugin/plugin.json",
+    "plugins/free-studio-flow/.codex-plugin/plugin.json",
+    "plugins/free-studio-flow/LICENSE",
+    "plugins/free-studio-flow/README.md",
+    "plugins/free-studio-flow/plugin.json",
+    "plugins/free-studio-flow/skills/fsf/SKILL.md",
     ".gitattributes",
     ".gitignore",
     ".github/workflows/release.yml",

@@ -13,6 +13,8 @@ from fsf import __version__
 from fsf.runtime.demo import run_demo
 from fsf.runtime.job_media import JobMediaError, local_media_tools
 
+_MEDIA_BOOTSTRAP_TIMEOUT_SECONDS = 300
+
 
 class _ArgumentError(ValueError):
     pass
@@ -83,7 +85,7 @@ def main(argv=None):
     for command in (doctor, start):
         command.add_argument("--profile", type=Path, help="Check remote profile authorization without dispatching")
         command.add_argument("--bootstrap-media", action="store_true",
-                             help="Allow a bounded FFmpeg download if local media tools are missing")
+                             help="Allow up to five minutes to download and install missing media tools")
     try:
         args = parser.parse_args(argv)
     except _ArgumentError as error:
@@ -179,10 +181,11 @@ def main(argv=None):
     if getattr(args, "bootstrap_media", False) and not _doctor()["first_run_ready"]:
         from fsf.conformance.media import ensure_media_tools_on_path
 
-        ffmpeg, ffprobe = ensure_media_tools_on_path(timeout_seconds=90)
+        # The first installation needs time to download and extract the platform archive.
+        ffmpeg, ffprobe = ensure_media_tools_on_path(timeout_seconds=_MEDIA_BOOTSTRAP_TIMEOUT_SECONDS)
         if not (ffmpeg and ffprobe):
             return _failure("AGENT_MEDIA_BOOTSTRAP_FAILED",
-                            "FFmpeg and FFprobe are still unavailable after the bounded setup attempt.",
+                            "FFmpeg and FFprobe are still unavailable after setup. Check network access to the media download host and retry.",
                             ["Install FFmpeg and FFprobe on PATH.", "fsf agent doctor"])
     if args.operation == "doctor":
         result = _doctor()

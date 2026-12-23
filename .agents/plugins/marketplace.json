@@ -1,0 +1,20 @@
+{
+  "name": "free-studio-flow",
+  "interface": {
+    "displayName": "Free Studio Flow"
+  },
+  "plugins": [
+    {
+      "name": "free-studio-flow",
+      "source": {
+        "source": "local",
+        "path": "./plugins/free-studio-flow"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

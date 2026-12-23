@@ -6,6 +6,7 @@ generation and review, and assembles and verifies the finished video.
 **First time here?** [Make a local demo](#try-a-video-locally) without an account
 or GPU. If you are using an agent, go to the [three-command trial](#try-the-agent-entry-point)
 to discover workflows, check the environment, and return a clip with its receipts.
+To install the FSF skill, see the [skills.sh, Claude Code and Codex commands](docs/GETTING_STARTED.md#install-the-fsf-skill).
 
 ## Choose a workflow
 
@@ -203,6 +204,6 @@ Full operational sequence: [`AGENTS.md`](AGENTS.md).
 - Local synthetic demo, DOCX planning, `execute` resume, `status --json`, `verify --job`, Handoff workorders, and review gating are tested on Windows and Linux with local `ffmpeg`/`ffprobe`.
 - `fsf run` defaults to `mock.studio.video` (`.mock.bin`) and `fsf flow run --shape` runs shape-only contract stubs (`.shape.bin`); do not run media `verify` on stub outputs.
 - Remote recipes (`fsf remote`), GPU slots, API profiles (`fsf api`), and Blender/imported controls enforce declared limits (including the 64 MiB native archive limit) and keep human quality/listening/motion checks separate (`not_reviewed`). Successful transport or digest checks do not establish real model inference or visual consistency.
-- Historical release additions (`rc3` through `rc17`) and qualification status live in [`docs/RELEASE.md`](docs/RELEASE.md).
+- See the [release notes](docs/RELEASE.md) for changes and qualification status by version.
 
 License: Apache-2.0. See [LICENSE](LICENSE).

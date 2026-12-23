@@ -45,6 +45,7 @@ jobs:
           cd release-source
           python -m pip install -e ".[dev]"
           python scripts/check_public_hygiene.py
+          if test -f scripts/sync_skill_packaging.py; then python scripts/sync_skill_packaging.py --check; fi
           python scripts/check_install_docs.py
           python -m pytest tests -m "not live" -v
           python scripts/verify_clean_install.py
